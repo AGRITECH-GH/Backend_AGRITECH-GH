@@ -1,5 +1,9 @@
 import prisma from "../config/prisma.js";
-import { COMMISSION_RANGE } from "../config/commission.js";
+import {
+  COMMISSION_RANGE,
+  COMMISSION_RANGE_MESSAGE,
+  isCommissionRateAllowed,
+} from "../config/commission.js";
 import { getCommissionBalance } from "../services/agentCommission.js";
 import { clampPaging } from "../utils/pagination.js";
 
@@ -7,6 +11,34 @@ class PayoutTooLargeError extends Error {}
 
 /** GET /api/agents/commission-range — public: the sign-up form shows it. */
 export const getCommissionRange = (_req, res) => res.status(200).json(COMMISSION_RANGE);
+
+/** PUT /api/agents/commission-rate — applies to sales delivered from now on. */
+export const updateMyCommissionRate = async (req, res) => {
+  try {
+    const { commissionRate } = req.body;
+    if (!isCommissionRateAllowed(commissionRate)) {
+      return res.status(400).json({ message: COMMISSION_RANGE_MESSAGE });
+    }
+
+    const agent = await prisma.fieldAgent.findUnique({ where: { userId: req.user.id } });
+    if (!agent) {
+      return res.status(404).json({ message: "Agent profile not found" });
+    }
+
+    const updated = await prisma.fieldAgent.update({
+      where: { id: agent.id },
+      data: { commissionRate: Number(commissionRate) },
+      select: { commissionRate: true },
+    });
+
+    return res
+      .status(200)
+      .json({ message: "Commission rate updated", commissionRate: updated.commissionRate });
+  } catch (error) {
+    console.error("Update commission rate error:", error);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
 
 /** GET /api/agents/commission — the signed-in agent's totals, earnings (paged) and payouts. */
 export const getMyCommission = async (req, res) => {

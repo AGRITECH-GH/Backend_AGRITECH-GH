@@ -434,6 +434,13 @@ export const schemas = {
   },
 
   /**
+   * PUT /api/agents/commission-rate — the controller checks the allowed range
+   */
+  updateCommissionRate: {
+    commissionRate: { required: true, type: "number" },
+  },
+
+  /**
    * POST /api/admin/agents/:agentId/payouts
    */
   recordPayout: {
