@@ -10,11 +10,12 @@
  *  - authenticate: all non-webhook routes require a valid JWT (A01)
  */
 import { Router } from "express";
-import { authenticate } from "../middleware/authenticate.js";
+import { authenticate, authorize } from "../middleware/authenticate.js";
 import {
   initializePayment,
   verifyPayment,
   paystackWebhook,
+  getMySalesPayments,
   getPaymentStatus,
 } from "../controllers/paymentController.js";
 import { paymentLimiter, publicReadLimiter, webhookLimiter } from "../middleware/rateLimiter.js";
@@ -28,6 +29,7 @@ const router = Router();
 router.post("/webhook", webhookLimiter, paystackWebhook);
 
 router.post("/initialize", authenticate, paymentLimiter, validate(schemas.initializePayment), initializePayment);
+router.get("/mine", authenticate, authorize("FARMER", "AGENT"), getMySalesPayments);
 router.get("/verify/:reference", authenticate, publicReadLimiter, verifyPayment);
 router.get("/order/:orderId",    authenticate, publicReadLimiter, getPaymentStatus);
 

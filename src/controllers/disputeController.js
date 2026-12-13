@@ -162,7 +162,11 @@ export const getDisputes = async (req, res) => {
   const user = req.user;
 
   const where = {};
-  if (status) where.status = String(status).toUpperCase();
+  // Allow-list against DisputeStatus enum; unknown values ignored instead of crashing Prisma (500)
+  const normalizedStatus = String(status || "").trim().toUpperCase();
+  if (["OPEN", "UNDER_REVIEW", "RESOLVED", "REJECTED"].includes(normalizedStatus)) {
+    where.status = normalizedStatus;
+  }
 
   if (user.role !== "ADMIN") {
     where.OR = [

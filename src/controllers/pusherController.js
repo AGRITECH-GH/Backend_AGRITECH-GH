@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import prisma from "../config/prisma.js";
+import { getPusher, isPusherConfigured } from "../config/pusher.js";
 
 /**
  * Constant-time comparison of two hex signature strings.
@@ -66,4 +67,26 @@ export const handlePusherWebhook = async (req, res) => {
     console.error("Pusher webhook error:", error);
     res.status(500).json({ message: "Internal server error" });
   }
+};
+
+const SOCKET_ID_PATTERN = /^\d+\.\d+$/;
+
+/**
+ * POST /api/pusher/auth — lets a signed-in user subscribe to their own private
+ * channel, and no other. Body: { socket_id, channel_name }, as pusher-js sends it.
+ */
+export const authorizePusherChannel = (req, res) => {
+  const { socket_id: socketId, channel_name: channelName } = req.body ?? {};
+
+  if (!SOCKET_ID_PATTERN.test(String(socketId ?? ""))) {
+    return res.status(400).json({ message: "A valid socket_id is required" });
+  }
+  if (channelName !== `private-user-${req.user.id}`) {
+    return res.status(403).json({ message: "You can only listen to your own channel" });
+  }
+  if (!isPusherConfigured()) {
+    return res.status(503).json({ message: "Realtime updates are not available" });
+  }
+
+  return res.status(200).json(getPusher().authorizeChannel(socketId, channelName));
 };

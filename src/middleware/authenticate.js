@@ -19,6 +19,22 @@ const authenticate = (req, res, next) => {
   }
 };
 
+/**
+ * For public routes that show signed-in callers more. A missing or bad token
+ * leaves the caller a guest; `req.hasInvalidToken` marks the bad one.
+ */
+const authenticateOptionally = (req, res, next) => {
+  const [scheme, token] = (req.headers.authorization ?? "").split(" ");
+  if (scheme !== "Bearer" || !token) return next();
+
+  try {
+    req.user = jwt.verify(token, process.env.JWT_ACCESS_SECRET);
+  } catch {
+    req.hasInvalidToken = true;
+  }
+  return next();
+};
+
 const authorize = (...roles) => {
   return (req, res, next) => {
     if (!req.user || !roles.includes(req.user.role)) {
@@ -30,4 +46,4 @@ const authorize = (...roles) => {
   };
 };
 
-export { authenticate, authorize };
+export { authenticate, authenticateOptionally, authorize };

@@ -10,12 +10,15 @@
  *    protection on POST / and PUT /:id (A03)
  */
 import { Router } from "express";
-import { authenticate } from "../middleware/authenticate.js";
+import { authenticate, authorize } from "../middleware/authenticate.js";
 import {
   createBarterRequest,
   getMyBarterRequests,
+  requireBarterRequester,
   updateBarterStatus,
+  uploadBarterImages,
 } from "../controllers/barterController.js";
+import { uploadBarterImages as uploadMiddleware } from "../middleware/upload.js";
 import { authenticatedWriteLimiter } from "../middleware/rateLimiter.js";
 import { validate, schemas } from "../middleware/validate.js";
 
@@ -25,6 +28,7 @@ router.use(authenticate);
 
 router.post(
   "/",
+  authorize("FARMER"),
   authenticatedWriteLimiter,
   validate(schemas.createBarterRequest),
   createBarterRequest,
@@ -37,6 +41,14 @@ router.put(
   authenticatedWriteLimiter,
   validate(schemas.updateBarterStatus),
   updateBarterStatus,
+);
+
+router.post(
+  "/:id/images",
+  authenticatedWriteLimiter,
+  requireBarterRequester,
+  uploadMiddleware,
+  uploadBarterImages,
 );
 
 export default router;

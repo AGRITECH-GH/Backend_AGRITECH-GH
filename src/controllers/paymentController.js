@@ -1,6 +1,9 @@
 import prisma from "../config/prisma.js";
-import axios from "axios";
 import crypto from "crypto";
+import { clampPaging } from "../utils/pagination.js";
+import { fetchTransaction, startTransaction } from "../services/paystack.js";
+import { isAmountCorrect, settlePayment, toPesewas } from "../services/paymentSettlement.js";
+import { isPaymentOverdue } from "../services/unpaidOrders.js";
 
 const PAYSTACK_SECRET = process.env.PAYSTACK_SECRET_KEY;
 
@@ -71,14 +74,18 @@ export const initializePayment = async (req, res) => {
         .json({ message: "This order has already been paid" });
     }
 
-    // Amount in kobo/pesewas (Paystack uses smallest currency unit)
-    const amountInPesewas = Math.round(parseFloat(order.totalPrice) * 100);
+    // Its stock is about to be released, so don't take money for it
+    if (isPaymentOverdue(order)) {
+      return res.status(400).json({
+        message: "The time to pay for this order has passed. Please place it again.",
+      });
+    }
 
     const reference = generateReference();
     const callbackUrl = getPaystackCallbackUrl();
 
     // Log payment attempt
-    const payment = await prisma.payment.upsert({
+    await prisma.payment.upsert({
       where: { orderId },
       update: {
         paystackReference: reference,
@@ -100,31 +107,22 @@ export const initializePayment = async (req, res) => {
     });
 
     // Call Paystack initialize endpoint
-    const paystackResponse = await axios.post(
-      "https://api.paystack.co/transaction/initialize",
-      {
-        email: order.buyer.email,
-        amount: amountInPesewas,
-        reference,
-        currency: "GHS",
-        callback_url: callbackUrl,
-        metadata: {
-          orderId: order.id,
-          buyerId: req.user.id,
-          fullName: order.buyer.fullName,
-        },
+    const paymentUrl = await startTransaction({
+      email: order.buyer.email,
+      amount: toPesewas(order.totalPrice),
+      reference,
+      currency: "GHS",
+      callback_url: callbackUrl,
+      metadata: {
+        orderId: order.id,
+        buyerId: req.user.id,
+        fullName: order.buyer.fullName,
       },
-      {
-        headers: {
-          Authorization: `Bearer ${PAYSTACK_SECRET}`,
-          "Content-Type": "application/json",
-        },
-      },
-    );
+    });
 
     return res.status(200).json({
       message: "Payment initialized",
-      paymentUrl: paystackResponse.data.data.authorization_url,
+      paymentUrl,
       reference,
       amount: parseFloat(order.totalPrice),
       currency: "GHS",
@@ -160,58 +158,34 @@ export const verifyPayment = async (req, res) => {
     if (payment.status === "SUCCESS") {
       return res
         .status(200)
-        .json({ message: "Payment already verified", payment });
+        .json({ message: "Payment already verified", status: payment.status, payment });
     }
 
     // Verify with Paystack
-    const paystackResponse = await axios.get(
-      `https://api.paystack.co/transaction/verify/${reference}`,
-      {
-        headers: { Authorization: `Bearer ${PAYSTACK_SECRET}` },
-      },
-    );
+    const transaction = await fetchTransaction(reference);
 
-    const { status, amount, currency } = paystackResponse.data.data;
-
-    if (status === "success") {
+    if (transaction.status === "success") {
       // Verify amount matches — security check
-      const expectedAmount = Math.round(parseFloat(payment.amount) * 100);
-      if (amount !== expectedAmount) {
-        console.error(
-          `Amount mismatch: expected ${expectedAmount}, got ${amount}`,
-        );
+      if (!isAmountCorrect(payment, transaction)) {
+        console.error(`Amount mismatch for payment ${payment.id}: got ${transaction.amount}`);
         return res.status(400).json({ message: "Payment amount mismatch" });
       }
 
-      // Update payment and order in one transaction
-      await prisma.$transaction([
-        prisma.payment.update({
-          where: { paystackReference: reference },
-          data: {
-            status: "SUCCESS",
-            paidAt: new Date(),
-            paystackResponse: paystackResponse.data.data,
-            transactionRef: paystackResponse.data.data.id.toString(),
-          },
-        }),
-        prisma.order.update({
-          where: { id: payment.orderId },
-          data: { status: "CONFIRMED" },
-        }),
-      ]);
+      await settlePayment(payment, transaction);
 
       return res
         .status(200)
         .json({ message: "Payment verified successfully", status: "SUCCESS" });
     } else {
-      await prisma.payment.update({
-        where: { paystackReference: reference },
+      // The webhook may have recorded a success meanwhile; never overwrite that
+      await prisma.payment.updateMany({
+        where: { id: payment.id, status: { not: "SUCCESS" } },
         data: {
           status: "FAILED",
-          paystackResponse: paystackResponse.data.data,
+          paystackResponse: transaction,
         },
       });
-      return res.status(400).json({ message: "Payment failed", status });
+      return res.status(400).json({ message: "Payment failed", status: transaction.status });
     }
   } catch (error) {
     console.error("Verify payment error:", error);
@@ -258,7 +232,7 @@ export const paystackWebhook = async (req, res) => {
     const { event, data } = payload || {};
 
     if (event === "charge.success") {
-      const { reference, amount } = data || {};
+      const { reference } = data || {};
 
       const payment = await prisma.payment.findUnique({
         where: { paystackReference: reference },
@@ -274,29 +248,12 @@ export const paystackWebhook = async (req, res) => {
       }
 
       // Verify amount
-      const expectedAmount = Math.round(parseFloat(payment.amount) * 100);
-      if (amount !== expectedAmount) {
-        console.error(
-          `Webhook amount mismatch: expected ${expectedAmount}, got ${amount}`,
-        );
+      if (!isAmountCorrect(payment, data)) {
+        console.error(`Webhook amount mismatch for payment ${payment.id}: got ${data.amount}`);
         return res.status(200).json({ message: "OK" });
       }
 
-      await prisma.$transaction([
-        prisma.payment.update({
-          where: { paystackReference: reference },
-          data: {
-            status: "SUCCESS",
-            paidAt: new Date(),
-            paystackResponse: data,
-            transactionRef: data.id.toString(),
-          },
-        }),
-        prisma.order.update({
-          where: { id: payment.orderId },
-          data: { status: "CONFIRMED" },
-        }),
-      ]);
+      await settlePayment(payment, data);
 
       console.log(`Payment completed via webhook: ${reference}`);
     }
@@ -342,6 +299,49 @@ export const getPaymentStatus = async (req, res) => {
     return res.status(200).json({ payment: paymentData });
   } catch (error) {
     console.error("Get payment status error:", error);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+/**
+ * GET /api/payments/mine — payments on the signed-in seller's orders, newest
+ * first. `amount` is the seller's share: an order can hold other sellers' items.
+ */
+export const getMySalesPayments = async (req, res) => {
+  try {
+    const { page, limit } = clampPaging(req.query.page, req.query.limit);
+    const ownItems = { listing: { sellerId: req.user.id } };
+    const where = { order: { items: { some: ownItems } } };
+
+    const [payments, total] = await Promise.all([
+      prisma.payment.findMany({
+        where,
+        select: {
+          id: true,
+          orderId: true,
+          currency: true,
+          method: true,
+          status: true,
+          paidAt: true,
+          createdAt: true,
+          order: { select: { items: { where: ownItems, select: { totalPrice: true } } } },
+        },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      prisma.payment.count({ where }),
+    ]);
+
+    return res.status(200).json({
+      payments: payments.map(({ order, ...payment }) => ({
+        ...payment,
+        amount: order.items.reduce((sum, item) => sum + Number(item.totalPrice), 0).toFixed(2),
+      })),
+      pagination: { total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) },
+    });
+  } catch (error) {
+    console.error("Get sales payments error:", error);
     return res.status(500).json({ message: "Internal server error" });
   }
 };

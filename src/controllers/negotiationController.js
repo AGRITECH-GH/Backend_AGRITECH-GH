@@ -37,6 +37,21 @@ export const makeOffer = async (req, res) => {
         .status(400)
         .json({ message: "Cannot make an offer on your own listing" });
 
+    // OWASP A01: only link the offer to a conversation the proposer is part of
+    if (conversationId) {
+      const conversation = await prisma.conversation.findUnique({
+        where: { id: conversationId },
+        select: { participantAId: true, participantBId: true },
+      });
+      if (
+        !conversation ||
+        (conversation.participantAId !== proposerId &&
+          conversation.participantBId !== proposerId)
+      ) {
+        return res.status(403).json({ message: "Access denied to this conversation" });
+      }
+    }
+
     const offer = await prisma.negotiationOffer.create({
       data: {
         proposerId,
@@ -96,8 +111,13 @@ export const getOffers = async (req, res) => {
   const userId = req.user.id;
   const { listingId, role } = req.query;
 
+  // OWASP A01 (IDOR): a listingId filter must still be scoped to the caller —
+  // the seller sees every offer on their listing, anyone else only their own.
   const where = listingId
-    ? { listingId }
+    ? {
+        listingId: String(listingId),
+        OR: [{ proposerId: userId }, { listing: { sellerId: userId } }],
+      }
     : role === "seller"
       ? { listing: { sellerId: userId } }
       : { proposerId: userId };

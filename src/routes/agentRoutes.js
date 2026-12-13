@@ -20,9 +20,10 @@ import {
   handleAgentRequest,
   getAgentRequests,
 } from "../controllers/agentController.js";
+import { getCommissionRange, getMyCommission, updateMyCommissionRate } from "../controllers/commissionController.js";
 import { uploadKYCDocuments } from "../middleware/upload.js";
-import { authenticatedWriteLimiter } from "../middleware/rateLimiter.js";
 import { validate, schemas } from "../middleware/validate.js";
+import { authenticatedWriteLimiter, publicReadLimiter } from "../middleware/rateLimiter.js";
 
 const router = Router();
 
@@ -37,6 +38,16 @@ router.post(
   registerFarmerAsAgent,
 );
 router.get("/my-farmers",        authenticate, authorize("AGENT"),  getMyFarmers);
+router.get("/commission-range",  publicReadLimiter, getCommissionRange);
+router.get("/commission",        authenticate, authorize("AGENT"),  getMyCommission);
+router.put(
+  "/commission-rate",
+  authenticate,
+  authorize("AGENT"),
+  authenticatedWriteLimiter,
+  validate(schemas.updateCommissionRate),
+  updateMyCommissionRate,
+);
 router.get("/requests",          authenticate, authorize("AGENT"),  getAgentRequests);
 router.get("/",                  authenticate,                       getAllAgents);
 router.get("/:id",               authenticate,                       getAgentById);

@@ -17,6 +17,8 @@ import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import helmet from "helmet";
+import multer from "multer";
+import { UploadRejectedError } from "./utils/uploads.js";
 
 // Startup env guard — must run before anything else
 import { validateEnv } from "./config/env.js";
@@ -44,6 +46,7 @@ import notificationRouter from "./routes/notificationRoutes.js";
 import reviewRouter from "./routes/reviewRoutes.js";
 import disputeRouter from "./routes/disputeRoutes.js";
 import pusherRouter from "./routes/pusherRoutes.js";
+import cronRouter from "./routes/cronRoutes.js";
 import passport from "./config/passport.js";
 
 import path from "path";
@@ -67,7 +70,21 @@ app.set("trust proxy", 1);
 //    helmet sets: X-Frame-Options, X-Content-Type-Options, HSTS,
 //    X-XSS-Protection, Referrer-Policy, and more.
 // ---------------------------------------------------------------------------
-app.use(helmet());
+// This server only returns JSON and redirects — it never serves HTML, scripts or
+// styles — so CSP denies everything and blocks framing (stricter than Helmet's default).
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      useDefaults: false,
+      directives: {
+        defaultSrc: ["'none'"],
+        frameAncestors: ["'none'"],
+        baseUri: ["'none'"],
+        formAction: ["'none'"],
+      },
+    },
+  }),
+);
 
 // ---------------------------------------------------------------------------
 // 2. CORS — strict origin allow-list
@@ -183,6 +200,7 @@ app.use("/api/negotiations", negotiationRouter);
 app.use("/api/notifications", notificationRouter);
 app.use("/api/reviews", reviewRouter);
 app.use("/api/disputes", disputeRouter);
+app.use("/api/cron", cronRouter);
 
 // Protected smoke-test route
 app.get("/api/protected", authenticate, (_req, res) => res.json({ ok: true }));
@@ -197,6 +215,10 @@ app.use((err, req, res, _next) => {
   // Multer file size exceeded
   if (err.code === "LIMIT_FILE_SIZE") {
     return res.status(413).json({ message: "File is too large" });
+  }
+  // Wrong file type, too many files, or an unexpected field
+  if (err instanceof UploadRejectedError || err instanceof multer.MulterError) {
+    return res.status(400).json({ message: err.message });
   }
   // JSON body too large
   if (err.type === "entity.too.large") {

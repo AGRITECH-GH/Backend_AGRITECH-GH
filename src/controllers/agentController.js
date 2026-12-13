@@ -1,5 +1,7 @@
 import prisma from "../config/prisma.js";
 import bcrypt from "bcryptjs";
+import { COMMISSION_RANGE_MESSAGE, isCommissionRateAllowed } from "../config/commission.js";
+import { clampPaging } from "../utils/pagination.js";
 export const registerAsAgent = async (req, res) => {
   try {
     const { assignedRegion, commissionRate, bio } = req.body;
@@ -8,6 +10,9 @@ export const registerAsAgent = async (req, res) => {
       return res
         .status(400)
         .json({ message: "assignedRegion and commissionRate are required" });
+    }
+    if (!isCommissionRateAllowed(commissionRate)) {
+      return res.status(400).json({ message: COMMISSION_RANGE_MESSAGE });
     }
 
     // Check if already an agent
@@ -23,7 +28,7 @@ export const registerAsAgent = async (req, res) => {
     const agent = await prisma.fieldAgent.create({
       data: {
         assignedRegion,
-        commissionRate: parseFloat(commissionRate),
+        commissionRate: Number(commissionRate),
         bio,
         userId: req.user.id,
       },
@@ -127,6 +132,29 @@ export const registerFarmerAsAgent = async (req, res) => {
   }
 };
 
+/** When each farmer last changed a listing or got an order, by farmer id. */
+const getLastActivity = async (farmerIds) => {
+  if (farmerIds.length === 0) return new Map();
+  const rows = await prisma.$queryRaw`
+    SELECT l."sellerId", GREATEST(MAX(l."updatedAt"), MAX(o."createdAt")) AS "lastActivity"
+    FROM "Listing" l
+    LEFT JOIN "OrderItem" oi ON oi."listingId" = l."id"
+    LEFT JOIN "Order" o ON o."id" = oi."orderId"
+    WHERE l."sellerId" = ANY(${farmerIds})
+    GROUP BY l."sellerId"`;
+  return new Map(rows.map((row) => [row.sellerId, row.lastActivity]));
+};
+
+/** What this agent has earned on each farmer's sales, by farmer id. */
+const getCommissionByFarmer = async (agentId) => {
+  const rows = await prisma.agentCommission.groupBy({
+    by: ["farmerId"],
+    where: { agentId },
+    _sum: { amount: true },
+  });
+  return new Map(rows.map((row) => [row.farmerId, Number(row._sum.amount)]));
+};
+
 export const getMyFarmers = async (req, res) => {
   try {
     const agentProfile = await prisma.fieldAgent.findUnique({
@@ -146,6 +174,7 @@ export const getMyFarmers = async (req, res) => {
         region: true,
         isVerified: true,
         isActive: true,
+        profilePhotoUrl: true,
         createdAt: true,
         listings: {
           select: {
@@ -160,7 +189,18 @@ export const getMyFarmers = async (req, res) => {
       },
     });
 
-    return res.status(200).json({ farmers });
+    const [lastActivity, commission] = await Promise.all([
+      getLastActivity(farmers.map((farmer) => farmer.id)),
+      getCommissionByFarmer(agentProfile.id),
+    ]);
+
+    return res.status(200).json({
+      farmers: farmers.map((farmer) => ({
+        ...farmer,
+        lastActivity: lastActivity.get(farmer.id) ?? null,
+        totalCommission: commission.get(farmer.id) ?? 0,
+      })),
+    });
   } catch (error) {
     console.error("Get my farmers error:", error);
     return res.status(500).json({ message: "Internal server error" });
@@ -299,7 +339,8 @@ export const getAgentRequests = async (req, res) => {
 
 export const getAllAgents = async (req, res) => {
   try {
-    const { region, page = 1, limit = 20 } = req.query;
+    const { region } = req.query;
+    const { page, limit } = clampPaging(req.query.page, req.query.limit);
 
     const filters = { isActive: true };
     if (region)

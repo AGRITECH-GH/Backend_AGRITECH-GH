@@ -299,10 +299,11 @@ const ID = { type: "string", minLength: 1, maxLength: 100 };
 // E.164-ish: optional leading +, then digits, spaces, dashes, dots, parens
 const PHONE = { type: "string", maxLength: 20, pattern: /^[+]?[\d\s\-().]{7,20}$/ };
 const REGION = { type: "string", maxLength: 100 };
-const COMMISSION_RATE = { type: "number", min: 0, max: 100 };
+// The allowed range is configurable, so the controllers check it (config/commission.js)
+const COMMISSION_RATE = { type: "number" };
 const LISTING_UNITS = ["KG", "BAG", "CRATE", "PIECE", "LITRE", "BUNDLE"];
 const LISTING_TYPES = ["SELL", "BARTER", "BOTH"];
-const LISTING_STATUSES = ["ACTIVE", "PAUSED", "SOLD", "EXPIRED"];
+const LISTING_STATUSES = ["DRAFT", "ACTIVE", "PAUSED", "SOLD", "EXPIRED"];
 const ORDER_STATUSES = ["PENDING", "CONFIRMED", "DISPATCHED", "DELIVERED", "CANCELLED"];
 const USER_ROLES = ["BUYER", "FARMER", "AGENT", "ADMIN"];
 const PRICE = { type: "number", min: 0, max: 100_000_000 };
@@ -428,6 +429,8 @@ export const schemas = {
     },
     deliveryAddress: { optional: true, type: "string", maxLength: 300 },
     notes:           { optional: true, type: "string", maxLength: 500 },
+    // Cart item ids to order. Absent means the whole cart.
+    cartItemIds:     { optional: true, type: "array", maxItems: 200, items: ID },
   },
 
   /**
@@ -555,7 +558,36 @@ export const schemas = {
    */
   addToCart: {
     listingId: { required: true, type: "string", minLength: 1, maxLength: 100 },
-    quantity:  { required: true, type: "number", min: 0.001 },
+    quantity:  { required: true, type: "number", min: 0.01 },
+  },
+
+  /**
+   * PUT /api/cart/items/:listingId
+   */
+  setCartItemQuantity: {
+    quantity: { required: true, type: "number", min: 0.01 },
+  },
+
+  /**
+   * PUT /api/agents/commission-rate — the controller checks the allowed range
+   */
+  updateCommissionRate: {
+    commissionRate: { required: true, type: "number" },
+  },
+
+  /**
+   * POST /api/admin/agents/:agentId/payouts
+   */
+  recordPayout: {
+    amount:    { required: true, type: "number", min: 0.01 },
+    reference: { optional: true, type: "string", maxLength: 100 },
+  },
+
+  /**
+   * PUT /api/admin/listings/:id/pause and /remove
+   */
+  moderateListing: {
+    reason: { required: true, type: "string", minLength: 1, maxLength: 500 },
   },
 
   // -------------------------------------------------------------------------
@@ -621,6 +653,7 @@ export const schemas = {
     status:      { optional: true, type: "string", maxLength: 20 },
     ownerId:     { optional: true, ...ID },
     mine:        { optional: true, type: "string", maxLength: 10 },
+    sort:        { optional: true, type: "string", maxLength: 20 },
     page:        { optional: true, type: "number", integer: true, min: 1, max: 100_000 },
     limit:       { optional: true, type: "number", integer: true, min: 1, max: 200 },
   },

@@ -49,6 +49,10 @@ model User {
   // Relations
   farms             Farm[]
   listings          Listing[]
+  listingModerations ListingModeration[] @relation("ListingModerations")
+  inventorySnapshots InventorySnapshot[]
+  commissionsGenerated AgentCommission[]
+  payoutsRecorded      AgentPayout[]
   buyerOrders       Order[]    @relation("BuyerOrders")
   agentOrders       Order[]    @relation("AgentOrders")
   sentMessages      Message[]  @relation("SentMessages")
@@ -126,10 +130,12 @@ enum ListingType {
 }
 
 enum ListingStatus {
+  DRAFT // never published
   ACTIVE
   SOLD
   EXPIRED
-  PAUSED
+  PAUSED // published before, taken down for now
+  REMOVED // taken down by an admin; the seller can't bring it back
 }
 
 enum Unit {
@@ -176,6 +182,40 @@ model Listing {
   negotiationOffers NegotiationOffer[]
   cartItems         CartItem[]
   orderItems        OrderItem[]
+  moderations       ListingModeration[]
+}
+
+enum ModerationAction {
+  PAUSE
+  REMOVE
+}
+
+// Why an admin took a listing down, and who did it
+model ListingModeration {
+  id        String           @id @default(cuid())
+  action    ModerationAction
+  reason    String           @db.VarChar(500)
+  createdAt DateTime         @default(now())
+
+  listingId String
+  adminId   String
+
+  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  admin   User    @relation("ListingModerations", fields: [adminId], references: [id])
+
+  @@index([listingId])
+}
+
+// What a seller's active stock was worth on a given day
+model InventorySnapshot {
+  id       String   @id @default(cuid())
+  date     DateTime @db.Date
+  value    Decimal  @db.Decimal(14, 2)
+  sellerId String
+
+  seller User @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+
+  @@unique([sellerId, date])
 }
 
 model ListingImage {
@@ -263,6 +303,9 @@ model OrderItem {
   quantityOrdered  Decimal @db.Decimal(10, 2)
   unitPriceAtOrder Decimal @db.Decimal(12, 2)
   totalPrice       Decimal @db.Decimal(12, 2)
+  // Each seller fulfils their own items; Order.status is derived from these
+  status           OrderStatus @default(PENDING)
+  deliveredAt      DateTime?
 
   // Foreign keys
   orderId   String
@@ -271,6 +314,7 @@ model OrderItem {
   // Relations
   order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
   listing Listing @relation(fields: [listingId], references: [id])
+  commission AgentCommission?
 }
 
 enum BarterStatus {
@@ -329,6 +373,43 @@ model FieldAgent {
 
   managedFarmers User[]         @relation("ManagedFarmers")
   agentRequests  AgentRequest[]
+  commissions    AgentCommission[]
+  payouts        AgentPayout[]
+}
+
+// What an agent earned on one delivered sale, at the rate they had then
+model AgentCommission {
+  id         String   @id @default(cuid())
+  saleAmount Decimal  @db.Decimal(12, 2)
+  rate       Decimal  @db.Decimal(5, 2)
+  amount     Decimal  @db.Decimal(12, 2)
+  earnedAt   DateTime @default(now())
+
+  agentId     String
+  farmerId    String
+  orderItemId String @unique
+
+  agent     FieldAgent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  farmer    User       @relation(fields: [farmerId], references: [id], onDelete: Cascade)
+  orderItem OrderItem  @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, farmerId])
+}
+
+// A payout an admin made outside the app and recorded here
+model AgentPayout {
+  id        String   @id @default(cuid())
+  amount    Decimal  @db.Decimal(12, 2)
+  reference String?  @db.VarChar(100)
+  paidAt    DateTime @default(now())
+
+  agentId      String
+  recordedById String
+
+  agent      FieldAgent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  recordedBy User       @relation(fields: [recordedById], references: [id])
+
+  @@index([agentId])
 }
 
 model AgentRequest {

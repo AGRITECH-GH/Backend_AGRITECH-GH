@@ -11,6 +11,7 @@
     "test:e2e": "vitest run tests/e2e",
     "dev": "nodemon --experimental-specifier-resolution=node src/server.js",
     "seed": "node --experimental-specifier-resolution=node prisma/seed.js",
+    "jobs": "node scripts/run-jobs.js",
     "migrate:kyc": "node --experimental-specifier-resolution=node scripts/migrate-kyc-to-authenticated.js",
     "build": "prisma migrate deploy && npm run seed",
     "postinstall": "prisma generate"

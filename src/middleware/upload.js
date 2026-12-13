@@ -1,6 +1,7 @@
 import multer from "multer";
 import { CloudinaryStorage } from "multer-storage-cloudinary";
 import cloudinary from "../config/cloudinary.js";
+import { UploadRejectedError } from "../utils/uploads.js";
 
 const ALLOWED_IMAGE_MIME_TYPES = new Set([
   "image/jpeg",
@@ -16,7 +17,7 @@ const ALLOWED_KYC_MIME_TYPES = new Set([
 
 const createFileFilter = (allowedTypes, errorMessage) => (req, file, cb) => {
   if (!allowedTypes.has(file?.mimetype)) {
-    return cb(new Error(errorMessage));
+    return cb(new UploadRejectedError(errorMessage));
   }
   return cb(null, true);
 };

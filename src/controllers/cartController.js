@@ -1,4 +1,24 @@
 import prisma from '../config/prisma.js'
+import { checkCartItems, parseCartItemIds, pickCartItems } from '../utils/cartCheckout.js'
+
+const CART_ITEM_LISTING = {
+    listing: { select: { id: true, title: true, pricePerUnit: true, unit: true, images: true } }
+}
+
+/** Why this quantity of the listing can't go in the user's cart, or null when it can. */
+const describeCartProblem = (listing, quantity, userId) => {
+    if (!listing) return { status: 404, message: 'Listing not found' }
+    if (listing.status !== 'ACTIVE') {
+        return { status: 400, message: 'This listing is no longer available' }
+    }
+    if (listing.sellerId === userId) {
+        return { status: 400, message: 'You cannot add your own listing to cart' }
+    }
+    if (Number(listing.quantityAvailable) < quantity) {
+        return { status: 400, message: `Only ${listing.quantityAvailable} ${listing.unit} available` }
+    }
+    return null
+}
 
 export const getCart = async (req, res) => {
     try {
@@ -40,49 +60,71 @@ export const getCart = async (req, res) => {
     }
 }
 
+/** POST /api/cart/items — adds to whatever is already in the cart. */
 export const addToCart = async (req, res) => {
     try {
-        const { listingId, quantity } = req.body
+        const { listingId } = req.body
+        const addedQuantity = Number(req.body.quantity)
 
-        if (!listingId || !quantity) {
-            return res.status(400).json({ message: 'listingId and quantity are required' })
+        const [listing, cart] = await Promise.all([
+            prisma.listing.findUnique({ where: { id: listingId } }),
+            prisma.cart.upsert({
+                where: { userId: req.user.id },
+                update: {},
+                create: { userId: req.user.id },
+                include: { items: { where: { listingId } } }
+            })
+        ])
+
+        const quantityInCart = Number(cart.items[0]?.quantity ?? 0)
+        const problem = describeCartProblem(listing, quantityInCart + addedQuantity, req.user.id)
+        if (problem) {
+            return res.status(problem.status).json({ message: problem.message })
         }
 
-        const listing = await prisma.listing.findUnique({ where: { id: listingId } })
-
-        if (!listing) {
-            return res.status(404).json({ message: 'Listing not found' })
-        }
-
-        if (listing.status !== 'ACTIVE') {
-            return res.status(400).json({ message: 'This listing is no longer available' })
-        }
-
-        if (listing.sellerId === req.user.id) {
-            return res.status(400).json({ message: 'You cannot add your own listing to cart' })
-        }
-
-        if (parseFloat(listing.quantityAvailable) < parseFloat(quantity)) {
-            return res.status(400).json({ message: `Only ${listing.quantityAvailable} ${listing.unit} available` })
-        }
-
-        // Get or create cart
-        let cart = await prisma.cart.findUnique({ where: { userId: req.user.id } })
-        if (!cart) {
-            cart = await prisma.cart.create({ data: { userId: req.user.id } })
-        }
-
-        // Upsert cart item
         const cartItem = await prisma.cartItem.upsert({
             where: { cartId_listingId: { cartId: cart.id, listingId } },
-            update: { quantity: parseFloat(quantity) },
-            create: { cartId: cart.id, listingId, quantity: parseFloat(quantity) },
-            include: { listing: { select: { id: true, title: true, pricePerUnit: true, unit: true, images: true } } }
+            update: { quantity: { increment: addedQuantity } },
+            create: { cartId: cart.id, listingId, quantity: addedQuantity },
+            include: CART_ITEM_LISTING
         })
 
         return res.status(200).json({ message: 'Item added to cart', cartItem })
     } catch (error) {
         console.error('Add to cart error:', error)
+        return res.status(500).json({ message: 'Internal server error' })
+    }
+}
+
+/** PUT /api/cart/items/:listingId — replaces the quantity of an item in the cart. */
+export const setCartItemQuantity = async (req, res) => {
+    try {
+        const { listingId } = req.params
+        const quantity = Number(req.body.quantity)
+
+        const cartItem = await prisma.cartItem.findFirst({
+            where: { listingId, cart: { userId: req.user.id } },
+            include: { listing: true }
+        })
+
+        if (!cartItem) {
+            return res.status(404).json({ message: 'This item is not in your cart' })
+        }
+
+        const problem = describeCartProblem(cartItem.listing, quantity, req.user.id)
+        if (problem) {
+            return res.status(problem.status).json({ message: problem.message })
+        }
+
+        const updated = await prisma.cartItem.update({
+            where: { id: cartItem.id },
+            data: { quantity },
+            include: CART_ITEM_LISTING
+        })
+
+        return res.status(200).json({ message: 'Quantity updated', cartItem: updated })
+    } catch (error) {
+        console.error('Set cart quantity error:', error)
         return res.status(500).json({ message: 'Internal server error' })
     }
 }
@@ -125,6 +167,7 @@ export const clearCart = async (req, res) => {
     }
 }
 
+/** GET /api/cart/validate?cartItemIds=a,b — checks those items, or the whole cart. */
 export const validateCart = async (req, res) => {
     try {
         const cart = await prisma.cart.findUnique({
@@ -140,28 +183,12 @@ export const validateCart = async (req, res) => {
             return res.status(400).json({ message: 'Cart is empty' })
         }
 
-        const issues = []
-        let total = 0
-
-        for (const item of cart.items) {
-            const listing = item.listing
-
-            if (listing.status !== 'ACTIVE') {
-                issues.push({ listingId: listing.id, title: listing.title, issue: 'Listing is no longer available' })
-                continue
-            }
-
-            if (parseFloat(listing.quantityAvailable) < parseFloat(item.quantity)) {
-                issues.push({
-                    listingId: listing.id,
-                    title: listing.title,
-                    issue: `Only ${listing.quantityAvailable} ${listing.unit} available, you requested ${item.quantity}`
-                })
-                continue
-            }
-
-            total += parseFloat(listing.pricePerUnit) * parseFloat(item.quantity)
+        const cartItems = pickCartItems(cart.items, parseCartItemIds(req.query.cartItemIds))
+        if (!cartItems) {
+            return res.status(400).json({ message: 'Some of the chosen items are no longer in your cart' })
         }
+
+        const { issues, total } = checkCartItems(cartItems)
 
         return res.status(200).json({
             valid: issues.length === 0,
