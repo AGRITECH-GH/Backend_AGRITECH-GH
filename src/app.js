@@ -46,6 +46,7 @@ import notificationRouter from "./routes/notificationRoutes.js";
 import reviewRouter from "./routes/reviewRoutes.js";
 import disputeRouter from "./routes/disputeRoutes.js";
 import pusherRouter from "./routes/pusherRoutes.js";
+import cronRouter from "./routes/cronRoutes.js";
 import passport from "./config/passport.js";
 
 import path from "path";
@@ -199,6 +200,7 @@ app.use("/api/negotiations", negotiationRouter);
 app.use("/api/notifications", notificationRouter);
 app.use("/api/reviews", reviewRouter);
 app.use("/api/disputes", disputeRouter);
+app.use("/api/cron", cronRouter);
 
 // Protected smoke-test route
 app.get("/api/protected", authenticate, (_req, res) => res.json({ ok: true }));

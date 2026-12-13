@@ -5,5 +5,6 @@ import { startJobs } from './jobs.js'
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`server running on port ${PORT}`);
-  startJobs();
+  // Vercel pauses the server between requests, so there its daily cron runs the jobs
+  if (!process.env.VERCEL) startJobs();
 });
