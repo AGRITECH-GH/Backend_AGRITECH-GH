@@ -194,8 +194,13 @@ export const verifyPayment = async (req, res) => {
             transactionRef: paystackResponse.data.data.id.toString(),
           },
         }),
-        prisma.order.update({
-          where: { id: payment.orderId },
+        // Confirm still-pending lines; never revive cancelled ones
+        prisma.orderItem.updateMany({
+          where: { orderId: payment.orderId, status: "PENDING" },
+          data: { status: "CONFIRMED" },
+        }),
+        prisma.order.updateMany({
+          where: { id: payment.orderId, status: "PENDING" },
           data: { status: "CONFIRMED" },
         }),
       ]);
@@ -292,8 +297,13 @@ export const paystackWebhook = async (req, res) => {
             transactionRef: data.id.toString(),
           },
         }),
-        prisma.order.update({
-          where: { id: payment.orderId },
+        // Confirm still-pending lines; never revive cancelled ones
+        prisma.orderItem.updateMany({
+          where: { orderId: payment.orderId, status: "PENDING" },
+          data: { status: "CONFIRMED" },
+        }),
+        prisma.order.updateMany({
+          where: { id: payment.orderId, status: "PENDING" },
           data: { status: "CONFIRMED" },
         }),
       ]);

@@ -70,7 +70,11 @@ export const getMyBarterRequests = async (req, res) => {
             ]
         }
 
-        if (status) filters.status = status
+        // Allow-list against BarterStatus enum; unknown values ignored instead of crashing Prisma (500)
+        const normalizedStatus = String(status || '').trim().toUpperCase()
+        if (['PENDING', 'ACCEPTED', 'REJECTED', 'CANCELLED'].includes(normalizedStatus)) {
+            filters.status = normalizedStatus
+        }
 
         const barterRequests = await prisma.barterRequest.findMany({
             where: filters,

@@ -1,5 +1,6 @@
 import prisma from "../config/prisma.js";
 import bcrypt from "bcryptjs";
+import { clampPaging } from "../utils/pagination.js";
 export const registerAsAgent = async (req, res) => {
   try {
     const { assignedRegion, commissionRate, bio } = req.body;
@@ -299,7 +300,8 @@ export const getAgentRequests = async (req, res) => {
 
 export const getAllAgents = async (req, res) => {
   try {
-    const { region, page = 1, limit = 20 } = req.query;
+    const { region } = req.query;
+    const { page, limit } = clampPaging(req.query.page, req.query.limit);
 
     const filters = { isActive: true };
     if (region)

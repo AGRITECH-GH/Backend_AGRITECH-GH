@@ -263,6 +263,9 @@ model OrderItem {
   quantityOrdered  Decimal @db.Decimal(10, 2)
   unitPriceAtOrder Decimal @db.Decimal(12, 2)
   totalPrice       Decimal @db.Decimal(12, 2)
+  // Each seller fulfils their own items; Order.status is derived from these
+  status           OrderStatus @default(PENDING)
+  deliveredAt      DateTime?
 
   // Foreign keys
   orderId   String

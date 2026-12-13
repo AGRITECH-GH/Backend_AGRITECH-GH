@@ -67,7 +67,21 @@ app.set("trust proxy", 1);
 //    helmet sets: X-Frame-Options, X-Content-Type-Options, HSTS,
 //    X-XSS-Protection, Referrer-Policy, and more.
 // ---------------------------------------------------------------------------
-app.use(helmet());
+// This server only returns JSON and redirects — it never serves HTML, scripts or
+// styles — so CSP denies everything and blocks framing (stricter than Helmet's default).
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      useDefaults: false,
+      directives: {
+        defaultSrc: ["'none'"],
+        frameAncestors: ["'none'"],
+        baseUri: ["'none'"],
+        formAction: ["'none'"],
+      },
+    },
+  }),
+);
 
 // ---------------------------------------------------------------------------
 // 2. CORS — strict origin allow-list

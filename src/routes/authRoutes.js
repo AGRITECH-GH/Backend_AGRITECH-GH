@@ -130,9 +130,6 @@ router.post(
 
 router.get("/me", authenticate, getMe);
 
-console.log("Auth routes loaded");
-router.stack.forEach((r) => {
-  if (r.route) console.log(r.route.path);
-});
+// Route listing removed — do not log route map in any environment (information leakage)
 
 export default router;

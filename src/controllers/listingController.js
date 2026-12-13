@@ -271,11 +271,13 @@ export const getAllListings = async (req, res) => {
     }
 
     if (search) {
+      // Cap search term length — prevents ReDoS-style long-input CPU burn
+      const safeSearch = String(search).slice(0, 100);
       andConditions.push({
         OR: [
-          { title: { contains: search, mode: "insensitive" } },
-          { description: { contains: search, mode: "insensitive" } },
-          { seller: { fullName: { contains: search, mode: "insensitive" } } },
+          { title: { contains: safeSearch, mode: "insensitive" } },
+          { description: { contains: safeSearch, mode: "insensitive" } },
+          { seller: { fullName: { contains: safeSearch, mode: "insensitive" } } },
         ],
       });
     }

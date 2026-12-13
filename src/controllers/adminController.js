@@ -1,6 +1,7 @@
 import prisma from "../config/prisma.js";
 import { sendKYCStatusEmail } from "../services/emailService.js";
 import { withSignedKycUrls } from "../utils/kycUrl.js";
+import { clampPaging } from "../utils/pagination.js";
 
 const KYC_EMAIL_ACTIONS = {
   APPROVE: "APPROVE",
@@ -27,15 +28,23 @@ const updateKYCEmailAudit = async ({ userId, status, action, error = null }) =>
 
 export const getAllUsers = async (req, res) => {
   try {
-    const { role, isActive, search, page = 1, limit = 20 } = req.query;
+    const { role, isActive, search } = req.query;
+    const { page, limit } = clampPaging(req.query.page, req.query.limit);
 
+    const VALID_ROLES = new Set(["BUYER", "FARMER", "AGENT", "ADMIN"]);
     const filters = {};
-    if (role) filters.role = role;
+    // Validate role enum — reject unexpected values before hitting the DB
+    if (role) {
+      const normalizedRole = String(role).trim().toUpperCase();
+      if (VALID_ROLES.has(normalizedRole)) filters.role = normalizedRole;
+    }
     if (isActive !== undefined) filters.isActive = isActive === "true";
     if (search) {
+      // Cap search length — prevents excessively long inputs reaching DB
+      const safeSearch = String(search).slice(0, 100);
       filters.OR = [
-        { fullName: { contains: search, mode: "insensitive" } },
-        { email: { contains: search, mode: "insensitive" } },
+        { fullName: { contains: safeSearch, mode: "insensitive" } },
+        { email: { contains: safeSearch, mode: "insensitive" } },
       ];
     }
 
@@ -122,10 +131,15 @@ export const updateUser = async (req, res) => {
 
 export const getAllOrders = async (req, res) => {
   try {
-    const { status, page = 1, limit = 20 } = req.query;
+    const { status } = req.query;
+    const { page, limit } = clampPaging(req.query.page, req.query.limit);
 
     const filters = {};
-    if (status) filters.status = status;
+    // Allow-list against OrderStatus enum; unknown values ignored instead of crashing Prisma (500)
+    const normalizedOrderStatus = String(status || "").trim().toUpperCase();
+    if (["PENDING", "CONFIRMED", "DISPATCHED", "DELIVERED", "CANCELLED"].includes(normalizedOrderStatus)) {
+      filters.status = normalizedOrderStatus;
+    }
 
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
@@ -307,7 +321,8 @@ export const updateCategory = async (req, res) => {
 // KYC Management Endpoints
 export const getPendingKYCSubmissions = async (req, res) => {
   try {
-    const { page = 1, limit = 20, search } = req.query;
+    const { search } = req.query;
+    const { page, limit } = clampPaging(req.query.page, req.query.limit);
 
     const filters = { kycStatus: "PENDING", role: "FARMER" };
     if (search) {
@@ -359,7 +374,8 @@ export const getPendingKYCSubmissions = async (req, res) => {
 
 export const getReviewedKYCSubmissions = async (req, res) => {
   try {
-    const { page = 1, limit = 20, search, status } = req.query;
+    const { search, status } = req.query;
+    const { page, limit } = clampPaging(req.query.page, req.query.limit);
 
     const normalizedStatus = String(status || "").toUpperCase();
     const allowedStatuses = ["APPROVED", "REJECTED"];
