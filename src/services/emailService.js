@@ -385,3 +385,69 @@ export const sendNegotiationUpdateEmail = async ({
     }),
   });
 };
+
+const formatCedis = (amount) => `GHS ${Number(amount).toFixed(2)}`;
+
+const formatOrderNumber = (orderId) => `#${orderId.slice(-8).toUpperCase()}`;
+
+const SUPPORT_LINE = `Support: <a href="mailto:${supportEmail}" style="color:#166534;">${escapeHtml(supportEmail)}</a>`;
+
+/** Tells an admin there is a refund to send. */
+export const sendRefundOwedAdminEmail = async ({ email, fullName, buyerName, orderId, amount }) => {
+  const heading = `Refund owed: ${formatCedis(amount)}`;
+
+  await sendEmail({
+    to: email,
+    subject: `${heading} for order ${formatOrderNumber(orderId)}`,
+    html: renderEmailTemplate({
+      preheader: heading,
+      heading,
+      recipientName: fullName,
+      bodyHtml: `
+        <p style="margin:0 0 10px;">Items in order <strong>${formatOrderNumber(orderId)}</strong> were cancelled after <strong>${escapeHtml(buyerName)}</strong> paid for them online.</p>
+        <p style="margin:0;">Send the refund in Paystack, then mark it as sent on FarmBridge.</p>
+      `,
+      actionLabel: "See refunds owed",
+      actionUrl: `${process.env.CLIENT_URL}/admin/refunds`,
+    }),
+  });
+};
+
+/** Tells a buyer their money is coming back. */
+export const sendRefundOwedBuyerEmail = async ({ email, fullName, orderId, amount }) => {
+  await sendEmail({
+    to: email,
+    subject: `We owe you a refund for order ${formatOrderNumber(orderId)}`,
+    html: renderEmailTemplate({
+      preheader: `${formatCedis(amount)} will be returned to you`,
+      heading: "You have a refund coming",
+      recipientName: fullName,
+      bodyHtml: `
+        <p style="margin:0 0 10px;">Some items you paid for in order <strong>${formatOrderNumber(orderId)}</strong> were cancelled, so we owe you <strong>${formatCedis(amount)}</strong>.</p>
+        <p style="margin:0;">You don't need to do anything. We'll email you again when we've sent it.</p>
+      `,
+      actionLabel: "View your order",
+      actionUrl: `${process.env.CLIENT_URL}/orders/${orderId}`,
+      supportLine: SUPPORT_LINE,
+    }),
+  });
+};
+
+/** Tells a buyer their refund was sent. */
+export const sendRefundSentEmail = async ({ email, fullName, orderId, amount }) => {
+  await sendEmail({
+    to: email,
+    subject: `Your refund for order ${formatOrderNumber(orderId)} was sent`,
+    html: renderEmailTemplate({
+      preheader: `We sent you ${formatCedis(amount)}`,
+      heading: "Your refund was sent",
+      recipientName: fullName,
+      bodyHtml: `
+        <p style="margin:0;">We sent <strong>${formatCedis(amount)}</strong> back to you for cancelled items in order <strong>${formatOrderNumber(orderId)}</strong>. Your bank or mobile money provider may need a few days to show it.</p>
+      `,
+      actionLabel: "View your order",
+      actionUrl: `${process.env.CLIENT_URL}/orders/${orderId}`,
+      supportLine: SUPPORT_LINE,
+    }),
+  });
+};

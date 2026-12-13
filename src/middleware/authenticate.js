@@ -1,6 +1,6 @@
 import jwt from "jsonwebtoken";
 
-const authenticate = (req, res, next) => {
+const requireToken = ({ allowTemporaryPassword }) => (req, res, next) => {
   try {
     const authHeader = req.headers.authorization;
 
@@ -11,6 +11,13 @@ const authenticate = (req, res, next) => {
     const token = authHeader.split(" ")[1];
 
     const decoded = jwt.verify(token, process.env.JWT_ACCESS_SECRET);
+
+    if (decoded.mustChangePassword && !allowTemporaryPassword) {
+      return res.status(403).json({
+        message: "Choose your own password before you continue",
+        code: "PASSWORD_CHANGE_REQUIRED",
+      });
+    }
     req.user = decoded;
 
     next();
@@ -18,6 +25,11 @@ const authenticate = (req, res, next) => {
     return res.status(401).json({ message: "Invalid or expired token" });
   }
 };
+
+const authenticate = requireToken({ allowTemporaryPassword: false });
+
+/** Only for what someone with a temporary password needs: seeing who they are and replacing it. */
+const authenticateAnyPassword = requireToken({ allowTemporaryPassword: true });
 
 /**
  * For public routes that show signed-in callers more. A missing or bad token
@@ -28,7 +40,9 @@ const authenticateOptionally = (req, res, next) => {
   if (scheme !== "Bearer" || !token) return next();
 
   try {
-    req.user = jwt.verify(token, process.env.JWT_ACCESS_SECRET);
+    const decoded = jwt.verify(token, process.env.JWT_ACCESS_SECRET);
+    // With a temporary password the caller is still a guest
+    if (!decoded.mustChangePassword) req.user = decoded;
   } catch {
     req.hasInvalidToken = true;
   }
@@ -46,4 +60,4 @@ const authorize = (...roles) => {
   };
 };
 
-export { authenticate, authenticateOptionally, authorize };
+export { authenticate, authenticateAnyPassword, authenticateOptionally, authorize };

@@ -1,4 +1,5 @@
 import prisma from "../config/prisma.js";
+import { announceRefunds } from "../services/refunds.js";
 import { clampPaging } from "../utils/pagination.js";
 import { checkCartItems, parseCartItemIds, pickCartItems } from "../utils/cartCheckout.js";
 import { OutOfStockError, takeStock } from "../utils/listingStock.js";
@@ -332,6 +333,7 @@ export const updateOrderStatus = async (req, res) => {
     // An agent's order can hold items at different stages: only those that may make this move do.
     const movableItems = items.filter((item) => ORDER_TRANSITIONS[item.status].includes(status));
     await prisma.$transaction((tx) => moveOrderItems(tx, id, movableItems, status));
+    if (status === "CANCELLED") await announceRefunds(id);
 
     return res
       .status(200)

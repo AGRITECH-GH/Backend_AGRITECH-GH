@@ -1,6 +1,6 @@
 /**
  * @file cronRoutes.js
- * @description Scheduled work, called once a day by Vercel Cron (see vercel.json).
+ * @description Scheduled work, called once a day by a Vercel Schedule (see vercel.json).
  *
  * Security: Vercel sends `Authorization: Bearer <CRON_SECRET>`. Without that
  * secret nobody can start the jobs, and an unset secret refuses everyone.

@@ -11,7 +11,7 @@
  */
 
 import { Router } from "express";
-import { authenticate } from "../middleware/authenticate.js";
+import { authenticate, authenticateAnyPassword } from "../middleware/authenticate.js";
 import {
   register,
   login,
@@ -82,7 +82,7 @@ router.post("/reset-password",  sensitiveAuthLimiter, validate(schemas.resetPass
 // sensitiveAuthLimiter (5/15 min) on password/email-change to prevent abuse.
 // authenticatedWriteLimiter on other profile mutations (keyed user).
 // ---------------------------------------------------------------------------
-router.put("/change-password",        authenticate, sensitiveAuthLimiter, validate(schemas.changePassword), changePassword);
+router.put("/change-password",        authenticateAnyPassword, sensitiveAuthLimiter, validate(schemas.changePassword), changePassword);
 router.delete("/delete-account",      authenticate, sensitiveAuthLimiter, deleteAccount);
 router.put("/edit-profile",           authenticate, authenticatedWriteLimiter, validate(schemas.editProfile, { allowExtra: false }), editProfile);
 router.post("/request-email-change",  authenticate, sensitiveAuthLimiter, validate(schemas.requestEmailChange), requestEmailChange);
@@ -129,7 +129,7 @@ router.post(
   resubmitKYC
 );
 
-router.get("/me", authenticate, getMe);
+router.get("/me", authenticateAnyPassword, getMe);
 
 // Route listing removed — do not log route map in any environment (information leakage)
 

@@ -24,11 +24,17 @@ export const takeStock = async (tx, listingId, quantity) => {
   });
 };
 
-/** Puts stock back after a cancellation; a listing that had sold out is for sale again. */
+/** Puts stock back after a cancellation; a listing that had sold out is for sale
+ * again, unless what an admin approved has changed since. */
 export const returnStock = async (tx, listingId, quantity) => {
+  const soldOut = { id: listingId, status: "SOLD", quantityAvailable: { lte: 0 } };
   await tx.listing.updateMany({
-    where: { id: listingId, status: "SOLD", quantityAvailable: { lte: 0 } },
+    where: { ...soldOut, approvedAt: { not: null } },
     data: { status: "ACTIVE" },
+  });
+  await tx.listing.updateMany({
+    where: { ...soldOut, approvedAt: null },
+    data: { status: "IN_REVIEW" },
   });
   await tx.listing.update({
     where: { id: listingId },

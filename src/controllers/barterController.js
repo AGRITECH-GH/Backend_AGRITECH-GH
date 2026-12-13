@@ -1,5 +1,7 @@
 import prisma from '../config/prisma.js'
+import { OutOfStockError, returnStock, takeStock } from '../utils/listingStock.js'
 import { clampPaging } from '../utils/pagination.js'
+import { createNotification } from './notificationController.js'
 import { IMAGES_MAIN_FIRST } from '../utils/listingQuery.js'
 import { discardUploads } from '../utils/uploads.js'
 
@@ -21,6 +23,13 @@ const LISTING_FIELDS = {
     }
 }
 
+/** What an accepted trade takes from each side. Older requests may not say how much. */
+const listTradedStock = (request) =>
+    [
+        { listingId: request.targetListingId, quantity: request.requestedQuantity },
+        { listingId: request.offeredListingId, quantity: request.offeredQuantity }
+    ].filter(({ listingId, quantity }) => listingId && quantity !== null)
+
 /** Why the user can't offer this listing, or null when they can. */
 const describeOfferedListingProblem = (listing, quantity, userId) => {
     if (!listing || listing.status === 'REMOVED') {
@@ -41,6 +50,7 @@ const describeOfferedListingProblem = (listing, quantity, userId) => {
 export const createBarterRequest = async (req, res) => {
     try {
         const { targetListingId, offeredListingId, offeredDescription, offeredQuantity, message } = req.body
+        const requestedQuantity = Number(req.body.requestedQuantity)
 
         if (!targetListingId) {
             return res.status(400).json({ message: 'targetListingId is required' })
@@ -56,6 +66,13 @@ export const createBarterRequest = async (req, res) => {
             return res.status(400).json({ message: 'offeredQuantity must be greater than 0' })
         }
 
+        if (offeredListingId && quantity === null) {
+            return res.status(400).json({ message: 'offeredQuantity is required when you offer a listing' })
+        }
+        if (!(requestedQuantity > 0)) {
+            return res.status(400).json({ message: 'requestedQuantity must be greater than 0' })
+        }
+
         const targetListing = await prisma.listing.findUnique({ where: { id: targetListingId } })
 
         if (!targetListing) {
@@ -68,6 +85,10 @@ export const createBarterRequest = async (req, res) => {
 
         if (targetListing.sellerId === req.user.id) {
             return res.status(400).json({ message: 'You cannot barter with your own listing' })
+        }
+
+        if (requestedQuantity > Number(targetListing.quantityAvailable)) {
+            return res.status(400).json({ message: `Only ${targetListing.quantityAvailable} ${targetListing.unit} available` })
         }
 
         if (offeredListingId) {
@@ -92,6 +113,7 @@ export const createBarterRequest = async (req, res) => {
                 offeredListingId: offeredListingId ?? null,
                 offeredDescription,
                 offeredQuantity: quantity,
+                requestedQuantity,
                 message,
                 requesterId: req.user.id
             },
@@ -179,7 +201,10 @@ export const updateBarterStatus = async (req, res) => {
         const isSeller = barterRequest.targetListing.sellerId === req.user.id
         const isRequester = barterRequest.requesterId === req.user.id
 
-        if (status === 'CANCELLED' && !isRequester) {
+        const isAccepted = barterRequest.status === 'ACCEPTED'
+        // Either side can call off an accepted trade; before that it's the requester's to withdraw
+        const mayCancel = isRequester || (isSeller && isAccepted)
+        if (status === 'CANCELLED' && !mayCancel) {
             return res.status(403).json({ message: 'Only the requester can cancel a barter request' })
         }
 
@@ -187,24 +212,57 @@ export const updateBarterStatus = async (req, res) => {
             return res.status(403).json({ message: 'Only the listing owner can accept or reject a barter request' })
         }
 
-        if (barterRequest.status !== 'PENDING') {
+        if (barterRequest.status !== 'PENDING' && !(isAccepted && status === 'CANCELLED')) {
             return res.status(400).json({ message: 'This barter request has already been resolved' })
         }
 
-        const updated = await prisma.barterRequest.update({
-            where: { id },
-            data: {
-                status,
-                agreedAt: status === 'ACCEPTED' ? new Date() : null
-            },
-            include: {
-                requester: { select: { id: true, fullName: true } },
-                targetListing: { select: { id: true, title: true } }
+        const updated = await prisma.$transaction(async (tx) => {
+            // Claims the change, so two answers at once can't both move stock
+            const { count } = await tx.barterRequest.updateMany({
+                where: { id, status: barterRequest.status },
+                data: {
+                    status,
+                    agreedAt: status === 'ACCEPTED' ? new Date() : null,
+                    stockReservedAt: status === 'ACCEPTED' ? new Date() : null
+                }
+            })
+            if (count === 0) return null
+
+            for (const { listingId, quantity } of listTradedStock(barterRequest)) {
+                if (status === 'ACCEPTED') await takeStock(tx, listingId, quantity)
+                if (status === 'CANCELLED' && barterRequest.stockReservedAt) {
+                    await returnStock(tx, listingId, quantity)
+                }
             }
+
+            return tx.barterRequest.findUnique({
+                where: { id },
+                include: {
+                    requester: { select: { id: true, fullName: true } },
+                    targetListing: { select: { id: true, title: true } }
+                }
+            })
         })
+
+        if (!updated) {
+            return res.status(409).json({ message: 'This barter request was just changed. Refresh and try again.' })
+        }
+
+        if (isAccepted) {
+            await createNotification({
+                userId: isRequester ? barterRequest.targetListing.sellerId : barterRequest.requesterId,
+                type: 'BARTER',
+                title: 'A trade was called off',
+                message: `The trade for "${updated.targetListing.title}" was cancelled. Your stock is back on sale.`,
+                referenceId: id
+            }).catch((error) => console.error('Barter notification failed:', error))
+        }
 
         return res.status(200).json({ message: `Barter request ${status.toLowerCase()}`, barterRequest: updated })
     } catch (error) {
+        if (error instanceof OutOfStockError) {
+            return res.status(409).json({ message: "There isn't enough stock left on both sides for this trade" })
+        }
         console.error('Update barter error:', error)
         return res.status(500).json({ message: 'Internal server error' })
     }

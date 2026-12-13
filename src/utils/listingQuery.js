@@ -6,6 +6,8 @@ const MAX_SEARCH_LENGTH = 100;
 
 const SORT_ORDERS = {
   newest: { createdAt: "desc" },
+  // Waiting longest first, for the review queue
+  "longest-waiting": { updatedAt: "asc" },
   "price-asc": { pricePerUnit: "asc" },
   "price-desc": { pricePerUnit: "desc" },
 };

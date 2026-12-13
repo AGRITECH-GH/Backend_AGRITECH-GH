@@ -141,7 +141,8 @@ describe("Updating a listing", () => {
     const draft = created.body.listing;
     expect(draft.status).toBe("DRAFT");
     expect((await update(draft, { status: "PAUSED" })).body.listing.status).toBe("DRAFT");
-    expect((await update(draft, { publish: true })).body.listing.status).toBe("ACTIVE");
+    expect((await update(draft, { publish: true })).body.listing.status).toBe("IN_REVIEW");
+    await prisma.listing.update({ where: { id: draft.id }, data: { status: "ACTIVE", approvedAt: new Date() } });
     expect((await update(draft, { status: "PAUSED" })).body.listing.status).toBe("PAUSED");
   });
 });

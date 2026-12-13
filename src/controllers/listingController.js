@@ -28,7 +28,14 @@ const CSV_ALLOWED_MIME_TYPES = new Set([
   "text/plain",
 ]);
 
-const OWNER_STATUS_FILTERS = new Set(["DRAFT", "ACTIVE", "PAUSED", "SOLD", "EXPIRED"]);
+const OWNER_STATUS_FILTERS = new Set([
+  "DRAFT",
+  "IN_REVIEW",
+  "ACTIVE",
+  "PAUSED",
+  "SOLD",
+  "EXPIRED",
+]);
 const MAX_LISTING_IMAGES = 5;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_HISTORY_DAYS = 30;
@@ -196,7 +203,10 @@ export const createListing = async (req, res) => {
 
     return res
       .status(201)
-      .json({ message: "Listing created successfully", listing });
+      .json({
+        message: isDraftListing ? "Draft saved" : "Listing sent for review",
+        listing,
+      });
   } catch (error) {
     console.error("Create listing error:", error);
     return res.status(500).json({ message: "Internal server error" });
@@ -385,8 +395,16 @@ export const uploadListingImages = async (req, res) => {
     const hasPrimary = existing.some((image) => image.isPrimary);
     const nextSortOrder = Math.max(-1, ...existing.map((image) => image.sortOrder)) + 1;
 
-    const images = await prisma.$transaction(
-      files.map((file, index) =>
+    const [, ...images] = await prisma.$transaction([
+      // Buyers would see photos no admin has looked at
+      prisma.listing.update({
+        where: { id },
+        data: {
+          approvedAt: null,
+          ...(listing.status === "ACTIVE" && { status: "IN_REVIEW" }),
+        },
+      }),
+      ...files.map((file, index) =>
         prisma.listingImage.create({
           data: {
             imageUrl: file.path,
@@ -396,7 +414,7 @@ export const uploadListingImages = async (req, res) => {
           },
         }),
       ),
-    );
+    ]);
 
     return res
       .status(201)
@@ -517,7 +535,7 @@ export const bulkUploadListings = async (req, res) => {
             listingType,
             negotiable,
             ...(minimumOrderQty && { minimumOrderQty }),
-            status: isDraft ? "DRAFT" : "ACTIVE",
+            status: isDraft ? "DRAFT" : "IN_REVIEW",
             ...(harvestDate && { harvestDate }),
             sellerId: req.user.id,
           },

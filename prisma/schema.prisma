@@ -44,6 +44,8 @@ model User {
   // Refresh-token revocation: bumped on password change/reset so every
   // previously issued refresh token (which embeds this value) is rejected.
   tokenVersion             Int       @default(0)
+  // Set when someone else chose the password, such as an agent registering a farmer
+  mustChangePassword       Boolean   @default(false)
   createdAt       DateTime  @default(now())
 
   // Relations
@@ -53,6 +55,7 @@ model User {
   inventorySnapshots InventorySnapshot[]
   commissionsGenerated AgentCommission[]
   payoutsRecorded      AgentPayout[]
+  refundsSent          Refund[]
   buyerOrders       Order[]    @relation("BuyerOrders")
   agentOrders       Order[]    @relation("AgentOrders")
   sentMessages      Message[]  @relation("SentMessages")
@@ -130,7 +133,8 @@ enum ListingType {
 }
 
 enum ListingStatus {
-  DRAFT // never published
+  DRAFT // never published, or sent back by an admin
+  IN_REVIEW // waiting for an admin to approve it
   ACTIVE
   SOLD
   EXPIRED
@@ -159,6 +163,7 @@ model Listing {
   pricePerUnit      Decimal       @db.Decimal(12, 2)
   listingType       ListingType   @default(SELL)
   status            ListingStatus @default(ACTIVE)
+  approvedAt        DateTime? // cleared when what an admin approved changes
   harvestDate       DateTime?
   location          String        @db.VarChar(200)
   viewsCount        Int           @default(0)
@@ -188,13 +193,15 @@ model Listing {
 enum ModerationAction {
   PAUSE
   REMOVE
+  APPROVE
+  REJECT
 }
 
-// Why an admin took a listing down, and who did it
+// What an admin decided about a listing, and why
 model ListingModeration {
   id        String           @id @default(cuid())
   action    ModerationAction
-  reason    String           @db.VarChar(500)
+  reason    String?          @db.VarChar(500)
   createdAt DateTime         @default(now())
 
   listingId String
@@ -296,6 +303,34 @@ model Order {
   payment Payment?
   review  Review?
   dispute Dispute?
+  refunds Refund[]
+}
+
+enum RefundStatus {
+  OWED
+  SENT
+}
+
+// Money owed to a buyer for paid items that were cancelled. An admin sends it in
+// Paystack and records that here.
+model Refund {
+  id          String       @id @default(cuid())
+  amount      Decimal      @db.Decimal(12, 2)
+  status      RefundStatus @default(OWED)
+  reference   String?      @db.VarChar(100)
+  createdAt   DateTime     @default(now())
+  announcedAt DateTime? // when the admins and buyer were emailed
+  sentAt      DateTime?
+
+  orderId  String
+  sentById String?
+
+  order  Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  sentBy User?       @relation(fields: [sentById], references: [id], onDelete: SetNull)
+  items  OrderItem[]
+
+  @@index([status, createdAt])
+  @@index([orderId])
 }
 
 model OrderItem {
@@ -315,6 +350,10 @@ model OrderItem {
   order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
   listing Listing @relation(fields: [listingId], references: [id])
   commission AgentCommission?
+
+  // Set once the cancelled item's price is owed back to the buyer
+  refundId String?
+  refund   Refund? @relation(fields: [refundId], references: [id], onDelete: SetNull)
 }
 
 enum BarterStatus {
@@ -328,6 +367,8 @@ model BarterRequest {
   id                 String       @id @default(cuid())
   offeredDescription String?
   offeredQuantity    Decimal?     @db.Decimal(10, 2)
+  requestedQuantity  Decimal?     @db.Decimal(10, 2)
+  stockReservedAt    DateTime? // set while an accepted trade holds both sides' stock
   status             BarterStatus @default(PENDING)
   message            String?
   agreedAt           DateTime?

@@ -54,6 +54,7 @@ export async function createListing(sellerId, categoryId, overrides = {}) {
       location: "Accra",
       listingType: "SELL",
       status: "ACTIVE",
+      approvedAt: new Date(),
       sellerId,
       categoryId,
       ...overrides,
