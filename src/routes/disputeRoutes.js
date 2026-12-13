@@ -4,7 +4,7 @@
  *
  * Security:
  *  - authenticate: all routes require a valid JWT (A01)
- *  - authenticatedWriteLimiter: 60 write ops / 15 min per userId+IP on POST /
+ *  - authenticatedWriteLimiter: 60 write ops / 15 min per user on POST /
  *    (A04 — prevents dispute-spam; 7-day window is also enforced in controller)
  *  - validate(schemas.createDispute): enforces orderId, reason length (max 500),
  *    details length (max 2000), and mass-assignment protection (A03)

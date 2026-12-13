@@ -17,14 +17,17 @@ import {
   paystackWebhook,
   getPaymentStatus,
 } from "../controllers/paymentController.js";
-import { paymentLimiter, publicReadLimiter } from "../middleware/rateLimiter.js";
+import { paymentLimiter, publicReadLimiter, webhookLimiter } from "../middleware/rateLimiter.js";
+import { validate, schemas } from "../middleware/validate.js";
 
 const router = Router();
 
-// Webhook — raw body required for HMAC verification; no auth
-router.post("/webhook", paystackWebhook);
+// Webhook — raw body required for HMAC verification; no auth.
+// Skipped by the global limiter (Paystack shares a few IPs), so it gets the
+// webhook ceiling here instead.
+router.post("/webhook", webhookLimiter, paystackWebhook);
 
-router.post("/initialize", authenticate, paymentLimiter, initializePayment);
+router.post("/initialize", authenticate, paymentLimiter, validate(schemas.initializePayment), initializePayment);
 router.get("/verify/:reference", authenticate, publicReadLimiter, verifyPayment);
 router.get("/order/:orderId",    authenticate, publicReadLimiter, getPaymentStatus);
 
