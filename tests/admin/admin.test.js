@@ -101,7 +101,7 @@ describe("Listing moderation", () => {
       .toMatchObject({ message: expect.stringContaining("Wrong photo") });
 
     const republished = await asFarmer(api.put(`/api/listings/${listing.id}`)).send({ status: "ACTIVE" });
-    expect(republished.body.listing.status).toBe("ACTIVE");
+    expect(republished.body.listing.status).toBe("IN_REVIEW");
   });
 
   it("a removed listing can't be brought back by its seller", async () => {
@@ -111,6 +111,80 @@ describe("Listing moderation", () => {
     expect((await asFarmer(api.get(url))).status).toBe(404);
     expect((await asFarmer(api.delete(url))).status).toBe(404);
     expect((await moderate("remove", { reason: "Again" })).status).toBe(400);
+  });
+});
+
+describe("Reviewing listings before they go live", () => {
+  let farmer;
+  let category;
+  const asFarmer = (request) => as(request, farmer);
+  const decide = (listing, action, body = { updatedAt: listing.updatedAt }) =>
+    as(api.put(`/api/admin/listings/${listing.id}/${action}`), admin).send(body);
+  const publish = async () =>
+    (
+      await asFarmer(api.post("/api/listings")).send({
+        title: "Yams",
+        categoryId: category.id,
+        pricePerUnit: 5,
+        quantity: 20,
+        unit: "KG",
+        location: "Ho",
+      })
+    ).body.listing;
+  const edit = async (listing, body) =>
+    (await asFarmer(api.put(`/api/listings/${listing.id}`)).send(body)).body.listing;
+  const isOnSale = async ({ id }) => (await api.get(`/api/listings/${id}`)).status === 200;
+
+  beforeEach(async () => {
+    farmer = await createFarmer();
+    category = await createCategory();
+  });
+
+  it("a new listing is hidden until an admin approves it", async () => {
+    const listing = await publish();
+    expect(listing.status).toBe("IN_REVIEW");
+    expect(await isOnSale(listing)).toBe(false);
+    expect((await as(api.get("/api/admin/listings?status=IN_REVIEW"), admin)).body.pagination.total).toBe(1);
+
+    expect((await decide(listing, "approve")).body.listing.status).toBe("ACTIVE");
+    expect(await isOnSale(listing)).toBe(true);
+    expect((await decide(listing, "approve")).status).toBe(400);
+  });
+
+  it("a rejected listing goes back as a draft with the reason, and can be sent again", async () => {
+    const listing = await publish();
+    expect((await decide(listing, "reject", {})).status).toBe(400);
+    expect((await decide(listing, "reject", { reason: "Blurry photo." })).body.listing.status).toBe("DRAFT");
+    expect((await prisma.notification.findFirst({ where: { userId: farmer.id } })).message).toContain("Blurry photo.");
+    expect((await edit(listing, { publish: true })).status).toBe("IN_REVIEW");
+  });
+
+  it("changing the content needs another review; price, stock and pausing don't", async () => {
+    const listing = await publish();
+    await decide(listing, "approve");
+
+    expect((await edit(listing, { title: "Yams", pricePerUnit: 6, quantityAvailable: 0 })).status).toBe("SOLD");
+    expect((await edit(listing, { quantityAvailable: 9 })).status).toBe("ACTIVE");
+    expect((await edit(listing, { status: "PAUSED" })).status).toBe("PAUSED");
+    expect((await edit(listing, { status: "ACTIVE" })).status).toBe("ACTIVE");
+    expect((await edit(listing, { title: "Gold yams" })).status).toBe("IN_REVIEW");
+  });
+
+  it("new photos need another review", async () => {
+    const listing = await publish();
+    await decide(listing, "approve");
+    await asFarmer(api.post(`/api/listings/${listing.id}/images`)).attach("images", Buffer.from("x"), {
+      filename: "p.png",
+      contentType: "image/png",
+    });
+    expect(await isOnSale(listing)).toBe(false);
+  });
+
+  it("an admin can't approve a version they haven't seen", async () => {
+    const seen = await publish();
+    await edit(seen, { title: "Something else" });
+    expect((await decide(seen, "approve")).status).toBe(409);
+    expect(await isOnSale(seen)).toBe(false);
   });
 });
 

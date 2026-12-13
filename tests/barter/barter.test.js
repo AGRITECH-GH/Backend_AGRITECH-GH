@@ -25,6 +25,8 @@ const propose = (body = {}, user = requester) =>
   as(api.post("/api/barter"), user).send({
     targetListingId: target.id,
     offeredListingId: offered.id,
+    offeredQuantity: 4,
+    requestedQuantity: 30,
     ...body,
   });
 
@@ -48,6 +50,54 @@ describe("Proposing a barter", () => {
     expect((await propose()).status).toBe(409);
     await as(api.put(`/api/barter/${barterRequest.id}`), requester).send({ status: "CANCELLED" });
     expect((await propose()).status).toBe(201);
+  });
+});
+
+describe("What an accepted trade does to stock", () => {
+  const answer = (id, user, status) => as(api.put(`/api/barter/${id}`), user).send({ status });
+  const readStock = async () => {
+    const rows = await prisma.listing.findMany({ where: { id: { in: [target.id, offered.id] } } });
+    const of = ({ id }) => rows.find((row) => row.id === id);
+    return [target, offered].map((listing) => [of(listing).status, Number(of(listing).quantityAvailable)]);
+  };
+
+  it("accepting sets both sides' amounts aside, and cancelling puts them back once", async () => {
+    const { id } = (await propose({ requestedQuantity: 100 })).body.barterRequest;
+    expect(await readStock()).toEqual([["ACTIVE", 100], ["ACTIVE", 10]]);
+
+    expect((await answer(id, owner, "ACCEPTED")).status).toBe(200);
+    expect(await readStock()).toEqual([["SOLD", 0], ["ACTIVE", 6]]);
+
+    expect((await answer(id, owner, "CANCELLED")).status).toBe(200);
+    expect((await answer(id, requester, "CANCELLED")).status).toBe(400);
+    expect(await readStock()).toEqual([["ACTIVE", 100], ["ACTIVE", 10]]);
+    expect(await prisma.notification.findFirst({ where: { userId: requester.id } })).toMatchObject({ type: "BARTER" });
+  });
+
+  it("can't accept more than is left, and then nothing changes", async () => {
+    const rival = await createFarmer();
+    const rivalListing = await createListing(rival.id, target.categoryId);
+    const first = (await propose({ requestedQuantity: 60 })).body.barterRequest;
+    const second = (await propose({ requestedQuantity: 60, offeredListingId: rivalListing.id }, rival)).body.barterRequest;
+
+    expect((await answer(first.id, owner, "ACCEPTED")).status).toBe(200);
+    expect((await answer(second.id, owner, "ACCEPTED")).status).toBe(409);
+    expect((await prisma.barterRequest.findUnique({ where: { id: second.id } })).status).toBe("PENDING");
+    expect(Number((await prisma.listing.findUnique({ where: { id: rivalListing.id } })).quantityAvailable)).toBe(100);
+  });
+
+  it("calling off a trade accepted before stock was set aside returns nothing", async () => {
+    const { id } = (await propose()).body.barterRequest;
+    await prisma.barterRequest.update({ where: { id }, data: { status: "ACCEPTED" } });
+    expect((await answer(id, requester, "CANCELLED")).status).toBe(200);
+    expect(await readStock()).toEqual([["ACTIVE", 100], ["ACTIVE", 10]]);
+  });
+
+  it("an offer must say how much is wanted, within the stock", async () => {
+    for (const requestedQuantity of [undefined, 0, 101]) {
+      expect((await propose({ requestedQuantity })).status).toBe(400);
+    }
+    expect((await propose({ offeredQuantity: undefined })).status).toBe(400);
   });
 });
 

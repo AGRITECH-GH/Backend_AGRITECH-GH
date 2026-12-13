@@ -497,6 +497,7 @@ export const schemas = {
     offeredDescription: { optional: true, type: "string",                maxLength: 500 },
     // Must be > 0: the controller enforces the strict positive check.
     offeredQuantity:    { optional: true, ...QUANTITY },
+    requestedQuantity:  { required: true, ...QUANTITY },
     message:            { optional: true, type: "string",                maxLength: 1000 },
   },
 
@@ -591,10 +592,17 @@ export const schemas = {
   },
 
   /**
-   * PUT /api/admin/listings/:id/pause and /remove
+   * PUT /api/admin/listings/:id/reject, /pause and /remove
    */
   moderateListing: {
     reason: { required: true, type: "string", minLength: 1, maxLength: 500 },
+  },
+
+  /**
+   * PUT /api/admin/listings/:id/approve — updatedAt is the listing as the admin saw it
+   */
+  approveListing: {
+    updatedAt: { required: true, type: "date" },
   },
 
   // -------------------------------------------------------------------------

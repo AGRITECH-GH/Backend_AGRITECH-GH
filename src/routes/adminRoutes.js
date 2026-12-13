@@ -31,7 +31,9 @@ import { getDashboardStats, getRevenueReport } from "../controllers/adminReportC
 import { recordPayout } from "../controllers/commissionController.js";
 import { getRefunds, markRefundSent } from "../controllers/refundController.js";
 import {
+  approveListing,
   getAdminListings,
+  rejectListing,
   pauseListing,
   removeListing,
 } from "../controllers/adminListingController.js";
@@ -63,6 +65,8 @@ router.post("/categories",    authenticatedWriteLimiter, validate(schemas.create
 router.put("/categories/:id", authenticatedWriteLimiter, validate(schemas.updateCategory), updateCategory);
 
 // Listing moderation — the reason is recorded and sent to the seller
+router.put("/listings/:id/approve", authenticatedWriteLimiter, validate(schemas.approveListing), approveListing);
+router.put("/listings/:id/reject", authenticatedWriteLimiter, validate(schemas.moderateListing), rejectListing);
 router.put("/listings/:id/pause",  authenticatedWriteLimiter, validate(schemas.moderateListing), pauseListing);
 router.put("/listings/:id/remove", authenticatedWriteLimiter, validate(schemas.moderateListing), removeListing);
 

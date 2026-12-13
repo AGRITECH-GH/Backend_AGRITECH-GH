@@ -34,11 +34,10 @@ const normalizeStatus = (status) => {
   return SELLER_STATUSES.includes(normalized) ? normalized : null;
 };
 
-/** A new listing that isn't published yet is a draft, whichever way that was asked for. */
+/** A new listing is a draft, whichever way that was asked for, or goes to an admin for review. */
 export const resolveNewListingStatus = ({ isDraft, status }) => {
   const isDraftStatus = ["DRAFT", "PAUSED"].includes(String(status || "").trim().toUpperCase());
-  if (parseBoolean(isDraft) || isDraftStatus) return "DRAFT";
-  return normalizeStatus(status) ?? "ACTIVE";
+  return parseBoolean(isDraft) || isDraftStatus ? "DRAFT" : "IN_REVIEW";
 };
 
 const isBlank = (value) => value === null || String(value).trim() === "";
@@ -108,21 +107,33 @@ const FIELD_READERS = {
 const resolveRequestedStatus = ({ publish, isDraft, status }, listing) => {
   if (parseBoolean(publish)) return "ACTIVE";
   const requested = parseBoolean(isDraft) ? "PAUSED" : normalizeStatus(status);
-  // Taking down a listing that was never published leaves it a draft.
-  return requested === "PAUSED" && listing.status === "DRAFT" ? "DRAFT" : requested;
+  // Taking down a listing that isn't published leaves it a draft.
+  const isUnpublished = ["DRAFT", "IN_REVIEW"].includes(listing.status);
+  return requested === "PAUSED" && isUnpublished ? "DRAFT" : requested;
 };
 
-const resolveUpdatedStatus = (body, listing, stock) => {
+// What an admin looks at. Price and stock can change without another review.
+const REVIEWED_FIELDS = ["title", "description", "categoryId", "unit"];
+
+const changesReviewedContent = (changes, listing) =>
+  REVIEWED_FIELDS.some(
+    (field) => changes[field] !== undefined && changes[field] !== (listing[field] ?? null),
+  );
+
+const resolveUpdatedStatus = (body, listing, { stock, isApproved }) => {
   const isRestocked =
     listing.status === "SOLD" && Number(listing.quantityAvailable) <= 0 && stock > 0;
   const status =
     resolveRequestedStatus(body, listing) ?? (isRestocked ? "ACTIVE" : listing.status);
-  return status === "ACTIVE" && stock <= 0 ? "SOLD" : status;
+  if (status !== "ACTIVE") return status;
+  if (!isApproved) return "IN_REVIEW";
+  return stock > 0 ? "ACTIVE" : "SOLD";
 };
 
 /**
  * The database changes for a seller's update: every field that was sent,
- * including zero and empty values, plus the status that follows from them.
+ * including zero and empty values, plus the status that follows from them. A
+ * published listing whose content changed goes back to an admin.
  */
 export const readListingChanges = (body, listing) => {
   const changes = {};
@@ -139,5 +150,11 @@ export const readListingChanges = (body, listing) => {
     throw new InvalidListingError("Minimum order quantity cannot exceed available quantity");
   }
 
-  return { ...changes, status: resolveUpdatedStatus(body, listing, stock) };
+  const needsReview = changesReviewedContent(changes, listing);
+  const isApproved = Boolean(listing.approvedAt) && !needsReview;
+  return {
+    ...changes,
+    ...(needsReview && { approvedAt: null }),
+    status: resolveUpdatedStatus(body, listing, { stock, isApproved }),
+  };
 };

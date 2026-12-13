@@ -7,7 +7,15 @@ import {
 } from "../utils/listingQuery.js";
 import { createNotification } from "./notificationController.js";
 
-const LISTING_STATUSES = new Set(["DRAFT", "ACTIVE", "PAUSED", "SOLD", "EXPIRED", "REMOVED"]);
+const LISTING_STATUSES = new Set([
+  "DRAFT",
+  "IN_REVIEW",
+  "ACTIVE",
+  "PAUSED",
+  "SOLD",
+  "EXPIRED",
+  "REMOVED",
+]);
 
 /** GET /api/admin/listings — every listing, with the public filters plus `status`. */
 export const getAdminListings = async (req, res) => {
@@ -25,7 +33,7 @@ export const getAdminListings = async (req, res) => {
         include: {
           seller: { select: { id: true, fullName: true, email: true } },
           category: { select: { id: true, name: true } },
-          images: { orderBy: IMAGES_MAIN_FIRST, take: 1 },
+          images: { orderBy: IMAGES_MAIN_FIRST },
           moderations: {
             orderBy: { createdAt: "desc" },
             take: 1,
@@ -57,37 +65,53 @@ export const getAdminListings = async (req, res) => {
   }
 };
 
-/** Takes a listing down, records why, and tells the seller. */
-const moderateListing = ({ action, status, verb, allowedFrom }) => async (req, res) => {
+const tellSeller = (listing, title, message) =>
+  // The decision already stands, so a failed notification doesn't undo it.
+  createNotification({
+    userId: listing.sellerId,
+    type: "SYSTEM",
+    title,
+    message,
+    referenceId: listing.id,
+  }).catch((error) => console.error("Moderation notification failed:", error));
+
+/** Records a decision on a listing, why it was made, and tells the seller. */
+const moderateListing = ({ action, verb, allowedFrom, changesFor, describe }) => async (req, res) => {
   try {
     const { id } = req.params;
-    const { reason } = req.body;
+    const { reason = null, updatedAt } = req.body;
 
     const listing = await prisma.listing.findUnique({ where: { id } });
     if (!listing) {
       return res.status(404).json({ message: "Listing not found" });
     }
     if (!allowedFrom.includes(listing.status)) {
-      return res.status(400).json({
-        message: `A listing that is ${listing.status.toLowerCase()} can't be ${verb}`,
-      });
+      const status = listing.status.toLowerCase().replace("_", " ");
+      return res.status(400).json({ message: `A listing that is ${status} can't be ${verb}` });
     }
 
-    const [updated] = await prisma.$transaction([
-      prisma.listing.update({ where: { id }, data: { status } }),
-      prisma.listingModeration.create({
-        data: { action, reason, listingId: id, adminId: req.user.id },
-      }),
-    ]);
+    const isStale = updatedAt && new Date(updatedAt).getTime() !== listing.updatedAt.getTime();
+    const updated = isStale
+      ? null
+      : await prisma.$transaction(async (tx) => {
+          const { count } = await tx.listing.updateMany({
+            where: { id, updatedAt: listing.updatedAt },
+            data: changesFor(listing),
+          });
+          if (count === 0) return null;
+          await tx.listingModeration.create({
+            data: { action, reason, listingId: id, adminId: req.user.id },
+          });
+          return tx.listing.findUnique({ where: { id } });
+        });
 
-    // The listing is already down, so a failed notification doesn't undo it.
-    createNotification({
-      userId: listing.sellerId,
-      type: "SYSTEM",
-      title: `Your listing was ${verb}`,
-      message: `An admin ${verb} "${listing.title}". Reason: ${reason}`,
-      referenceId: id,
-    }).catch((error) => console.error("Moderation notification failed:", error));
+    if (!updated) {
+      return res
+        .status(409)
+        .json({ message: "This listing has changed since you opened it. Check it again." });
+    }
+
+    await tellSeller(listing, `Your listing was ${verb}`, describe(listing, reason));
 
     return res.status(200).json({ message: `Listing ${verb}`, listing: updated });
   } catch (error) {
@@ -96,18 +120,45 @@ const moderateListing = ({ action, status, verb, allowedFrom }) => async (req, r
   }
 };
 
-/** PUT /api/admin/listings/:id/pause — the seller can publish it again once it's corrected. */
+/**
+ * PUT /api/admin/listings/:id/approve — puts it on sale. Body: { updatedAt }, as
+ * the admin saw it, so a change made meanwhile isn't approved unseen.
+ */
+export const approveListing = moderateListing({
+  action: "APPROVE",
+  verb: "approved",
+  allowedFrom: ["IN_REVIEW"],
+  changesFor: (listing) => ({
+    approvedAt: new Date(),
+    status: Number(listing.quantityAvailable) > 0 ? "ACTIVE" : "SOLD",
+  }),
+  describe: ({ title }) => `"${title}" was approved. Buyers can see it now.`,
+});
+
+/** PUT /api/admin/listings/:id/reject — sends it back to the seller as a draft. */
+export const rejectListing = moderateListing({
+  action: "REJECT",
+  verb: "sent back",
+  allowedFrom: ["IN_REVIEW"],
+  changesFor: () => ({ status: "DRAFT", approvedAt: null }),
+  describe: ({ title }, reason) =>
+    `"${title}" wasn't approved. Reason: ${reason} Correct it and publish it again.`,
+});
+
+/** PUT /api/admin/listings/:id/pause — publishing it again needs another review. */
 export const pauseListing = moderateListing({
   action: "PAUSE",
-  status: "PAUSED",
   verb: "paused",
   allowedFrom: ["ACTIVE"],
+  changesFor: () => ({ status: "PAUSED", approvedAt: null }),
+  describe: ({ title }, reason) => `An admin paused "${title}". Reason: ${reason}`,
 });
 
 /** PUT /api/admin/listings/:id/remove — for good. Kept in the database because orders refer to it. */
 export const removeListing = moderateListing({
   action: "REMOVE",
-  status: "REMOVED",
   verb: "removed",
-  allowedFrom: ["DRAFT", "ACTIVE", "PAUSED", "SOLD", "EXPIRED"],
+  allowedFrom: ["DRAFT", "IN_REVIEW", "ACTIVE", "PAUSED", "SOLD", "EXPIRED"],
+  changesFor: () => ({ status: "REMOVED", approvedAt: null }),
+  describe: ({ title }, reason) => `An admin removed "${title}". Reason: ${reason}`,
 });

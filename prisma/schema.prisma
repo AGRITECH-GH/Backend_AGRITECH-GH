@@ -133,7 +133,8 @@ enum ListingType {
 }
 
 enum ListingStatus {
-  DRAFT // never published
+  DRAFT // never published, or sent back by an admin
+  IN_REVIEW // waiting for an admin to approve it
   ACTIVE
   SOLD
   EXPIRED
@@ -162,6 +163,7 @@ model Listing {
   pricePerUnit      Decimal       @db.Decimal(12, 2)
   listingType       ListingType   @default(SELL)
   status            ListingStatus @default(ACTIVE)
+  approvedAt        DateTime? // cleared when what an admin approved changes
   harvestDate       DateTime?
   location          String        @db.VarChar(200)
   viewsCount        Int           @default(0)
@@ -191,13 +193,15 @@ model Listing {
 enum ModerationAction {
   PAUSE
   REMOVE
+  APPROVE
+  REJECT
 }
 
-// Why an admin took a listing down, and who did it
+// What an admin decided about a listing, and why
 model ListingModeration {
   id        String           @id @default(cuid())
   action    ModerationAction
-  reason    String           @db.VarChar(500)
+  reason    String?          @db.VarChar(500)
   createdAt DateTime         @default(now())
 
   listingId String
@@ -363,6 +367,8 @@ model BarterRequest {
   id                 String       @id @default(cuid())
   offeredDescription String?
   offeredQuantity    Decimal?     @db.Decimal(10, 2)
+  requestedQuantity  Decimal?     @db.Decimal(10, 2)
+  stockReservedAt    DateTime? // set while an accepted trade holds both sides' stock
   status             BarterStatus @default(PENDING)
   message            String?
   agreedAt           DateTime?
