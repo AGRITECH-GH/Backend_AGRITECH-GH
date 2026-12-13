@@ -9,7 +9,8 @@
   },
   "git": {
     "deploymentEnabled": {
-      "refunds-owed": false
+      "refunds-owed": false,
+      "product-decisions": false
     }
   }
 }

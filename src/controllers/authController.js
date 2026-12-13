@@ -11,13 +11,11 @@ import {
 import passport from "../config/passport.js";
 import jwt from "jsonwebtoken";
 import { announceRateChange } from "../services/agentCommission.js";
+import { signAccessToken, startSession } from "../utils/session.js";
 import { withSignedKycUrls } from "../utils/kycUrl.js";
 
 const isEmailVerificationDisabled =
   process.env.DISABLE_EMAIL_VERIFICATION === "true";
-
-// Access-token lifetime — single source of truth, configurable via env.
-const ACCESS_TOKEN_EXPIRES = process.env.JWT_ACCESS_EXPIRES || "30m";
 
 const getRoleSetupStatusFromUser = (user) => {
   const role = String(user?.role || "").toUpperCase();
@@ -211,23 +209,7 @@ export const register = async (req, res) => {
 
       await sendVerificationEmail(user.email, user.fullName, verificationToken);
     }
-    const accessToken = jwt.sign(
-      { id: user.id, role: user.role, isVerified: user.isVerified },
-      process.env.JWT_ACCESS_SECRET,
-      { expiresIn: ACCESS_TOKEN_EXPIRES },
-    );
-    const refreshToken = jwt.sign(
-      { id: user.id, role: user.role, tv: user.tokenVersion ?? 0 },
-      process.env.JWT_REFRESH_SECRET,
-      { expiresIn: "7d" },
-    );
-
-    res.cookie("refreshToken", refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "strict",
-      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days in milliseconds
-    });
+    const accessToken = startSession(res, user);
 
     return res.status(201).json({
       message: "Account created successfully",
@@ -283,24 +265,7 @@ export const verifyEmail = async (req, res) => {
       },
     });
 
-    const accessToken = jwt.sign(
-      { id: user.id, role: user.role, isVerified: true },
-      process.env.JWT_ACCESS_SECRET,
-      { expiresIn: ACCESS_TOKEN_EXPIRES },
-    );
-
-    const refreshToken = jwt.sign(
-      { id: user.id, role: user.role, tv: user.tokenVersion ?? 0 },
-      process.env.JWT_REFRESH_SECRET,
-      { expiresIn: "7d" },
-    );
-
-    res.cookie("refreshToken", refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "strict",
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-    });
+    const accessToken = startSession(res, { ...user, isVerified: true });
 
     return res.status(200).json({
       message: "Email verified successfully",
@@ -400,24 +365,7 @@ export const login = async (req, res) => {
       return res.status(401).json({ message: "Invalid email or password" });
     }
 
-    const accessToken = jwt.sign(
-      { id: user.id, role: user.role, isVerified: user.isVerified },
-      process.env.JWT_ACCESS_SECRET,
-      { expiresIn: ACCESS_TOKEN_EXPIRES },
-    );
-
-    const refreshToken = jwt.sign(
-      { id: user.id, role: user.role, tv: user.tokenVersion ?? 0 },
-      process.env.JWT_REFRESH_SECRET,
-      { expiresIn: rememberMe ? "30d" : "7d" },
-    );
-
-    res.cookie("refreshToken", refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "strict",
-      maxAge: rememberMe ? 30 * 24 * 60 * 60 * 1000 : 7 * 24 * 60 * 60 * 1000,
-    });
+    const accessToken = startSession(res, user, { rememberMe: Boolean(rememberMe) });
 
     return res.status(200).json({
       message: "Login successful",
@@ -427,6 +375,7 @@ export const login = async (req, res) => {
         fullName: user.fullName,
         email: user.email,
         role: user.role,
+        mustChangePassword: user.mustChangePassword,
         isVerified: user.isVerified,
         profilePhotoUrl: user.profilePhotoUrl,
       },
@@ -466,11 +415,7 @@ export const refresh = async (req, res) => {
         .json({ message: "Invalid or expired refresh token" });
     }
 
-    const accessToken = jwt.sign(
-      { id: user.id, role: user.role, isVerified: user.isVerified },
-      process.env.JWT_ACCESS_SECRET,
-      { expiresIn: ACCESS_TOKEN_EXPIRES },
-    );
+    const accessToken = signAccessToken(user);
 
     return res.status(200).json({ accessToken });
   } catch (error) {
@@ -578,6 +523,7 @@ export const resetPassword = async (req, res) => {
         // Revoke every outstanding refresh token — an attacker who stole a
         // session must not survive the owner's password reset.
         tokenVersion: { increment: 1 },
+        mustChangePassword: false,
       },
     });
 
@@ -629,16 +575,21 @@ export const changePassword = async (req, res) => {
 
     const hashedPassword = await bcrypt.hash(newPassword, 12);
 
-    await prisma.user.update({
+    const updated = await prisma.user.update({
       where: { id: req.user.id },
       data: {
         passwordHash: hashedPassword,
         // Revoke all outstanding refresh tokens on password change
         tokenVersion: { increment: 1 },
+        mustChangePassword: false,
       },
     });
 
-    return res.status(200).json({ message: "Password changed successfully" });
+    // The old session was revoked with the rest; this device stays signed in
+    const accessToken = startSession(res, updated);
+    return res
+      .status(200)
+      .json({ message: "Password changed successfully", accessToken });
   } catch (error) {
     console.error("Change password error:", error);
     return res.status(500).json({ message: "Internal server error" });
@@ -1146,6 +1097,7 @@ export const exchangeGoogleCode = async (req, res) => {
         fullName: true,
         email: true,
         role: true,
+        mustChangePassword: true,
         isVerified: true,
         profilePhotoUrl: true,
         tokenVersion: true,
@@ -1156,24 +1108,7 @@ export const exchangeGoogleCode = async (req, res) => {
       return res.status(400).json({ message: "Invalid or expired code" });
     }
 
-    const accessToken = jwt.sign(
-      { id: user.id, role: user.role, isVerified: user.isVerified },
-      process.env.JWT_ACCESS_SECRET,
-      { expiresIn: ACCESS_TOKEN_EXPIRES },
-    );
-
-    const refreshToken = jwt.sign(
-      { id: user.id, role: user.role, tv: user.tokenVersion ?? 0 },
-      process.env.JWT_REFRESH_SECRET,
-      { expiresIn: "7d" },
-    );
-
-    res.cookie("refreshToken", refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "strict",
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-    });
+    const accessToken = startSession(res, user);
 
     return res.status(200).json({
       accessToken,
@@ -1255,6 +1190,7 @@ export const getMe = async (req, res) => {
         fullName: true,
         email: true,
         role: true,
+        mustChangePassword: true,
         isVerified: true,
         isActive: true,
         profilePhotoUrl: true,

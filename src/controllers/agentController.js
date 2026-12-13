@@ -97,6 +97,7 @@ export const registerFarmerAsAgent = async (req, res) => {
         fullName,
         email,
         passwordHash: hashedPassword,
+        mustChangePassword: true, // the agent knows this one
         phoneNumber,
         region,
         nationalIdImageUrl: req.files.nationalId[0].path,
