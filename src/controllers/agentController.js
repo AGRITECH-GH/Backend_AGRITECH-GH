@@ -1,5 +1,6 @@
 import prisma from "../config/prisma.js";
 import bcrypt from "bcryptjs";
+import { COMMISSION_RANGE_MESSAGE, isCommissionRateAllowed } from "../config/commission.js";
 import { clampPaging } from "../utils/pagination.js";
 export const registerAsAgent = async (req, res) => {
   try {
@@ -9,6 +10,9 @@ export const registerAsAgent = async (req, res) => {
       return res
         .status(400)
         .json({ message: "assignedRegion and commissionRate are required" });
+    }
+    if (!isCommissionRateAllowed(commissionRate)) {
+      return res.status(400).json({ message: COMMISSION_RANGE_MESSAGE });
     }
 
     // Check if already an agent
@@ -24,7 +28,7 @@ export const registerAsAgent = async (req, res) => {
     const agent = await prisma.fieldAgent.create({
       data: {
         assignedRegion,
-        commissionRate: parseFloat(commissionRate),
+        commissionRate: Number(commissionRate),
         bio,
         userId: req.user.id,
       },

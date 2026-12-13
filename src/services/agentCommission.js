@@ -1,3 +1,4 @@
+import { clampCommissionRate } from "../config/commission.js";
 import prisma from "../config/prisma.js";
 
 /**
@@ -17,14 +18,16 @@ export const recordCommission = async (tx, orderItemId) => {
   const { id: farmerId, managedBy: agent } = item.listing.seller;
   if (!agent) return;
 
+  const rate = clampCommissionRate(agent.commissionRate);
+
   await tx.agentCommission.create({
     data: {
       agentId: agent.id,
       farmerId,
       orderItemId,
       saleAmount: item.totalPrice,
-      rate: agent.commissionRate,
-      amount: item.totalPrice.mul(agent.commissionRate).div(100).toDecimalPlaces(2),
+      rate,
+      amount: item.totalPrice.mul(rate).div(100).toDecimalPlaces(2),
     },
   });
 };

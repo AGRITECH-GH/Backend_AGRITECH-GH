@@ -36,10 +36,11 @@ ALTER TABLE "AgentCommission" ADD CONSTRAINT "AgentCommission_orderItemId_fkey" 
 ALTER TABLE "AgentPayout" ADD CONSTRAINT "AgentPayout_agentId_fkey" FOREIGN KEY ("agentId") REFERENCES "FieldAgent"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 ALTER TABLE "AgentPayout" ADD CONSTRAINT "AgentPayout_recordedById_fkey" FOREIGN KEY ("recordedById") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
--- Sales delivered before commission was recorded, at each agent's current rate
+-- Sales delivered before commission was recorded, at each agent's current rate,
+-- up to the 10% maximum: rates weren't limited before
 INSERT INTO "AgentCommission" ("id", "saleAmount", "rate", "amount", "earnedAt", "agentId", "farmerId", "orderItemId")
-SELECT gen_random_uuid()::text, oi."totalPrice", fa."commissionRate",
-       ROUND(oi."totalPrice" * fa."commissionRate" / 100, 2),
+SELECT gen_random_uuid()::text, oi."totalPrice", LEAST(fa."commissionRate", 10),
+       ROUND(oi."totalPrice" * LEAST(fa."commissionRate", 10) / 100, 2),
        COALESCE(oi."deliveredAt", o."updatedAt"), fa."id", l."sellerId", oi."id"
 FROM "OrderItem" oi
 JOIN "Order" o ON o."id" = oi."orderId"

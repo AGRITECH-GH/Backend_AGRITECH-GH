@@ -1,8 +1,12 @@
 import prisma from "../config/prisma.js";
+import { COMMISSION_RANGE } from "../config/commission.js";
 import { getCommissionBalance } from "../services/agentCommission.js";
 import { clampPaging } from "../utils/pagination.js";
 
 class PayoutTooLargeError extends Error {}
+
+/** GET /api/agents/commission-range — public: the sign-up form shows it. */
+export const getCommissionRange = (_req, res) => res.status(200).json(COMMISSION_RANGE);
 
 /** GET /api/agents/commission — the signed-in agent's totals, earnings (paged) and payouts. */
 export const getMyCommission = async (req, res) => {

@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import prisma from "../config/prisma.js";
 import cloudinary from "../config/cloudinary.js";
 import crypto from "crypto";
+import { COMMISSION_RANGE_MESSAGE, isCommissionRateAllowed } from "../config/commission.js";
 import {
   sendVerificationEmail,
   sendPasswordResetEmail,
@@ -25,7 +26,8 @@ const getRoleSetupStatusFromUser = (user) => {
     if (!user?.phoneNumber) missingFields.push("phoneNumber");
     if (!user?.agentProfile?.assignedRegion)
       missingFields.push("assignedRegion");
-    if (user?.agentProfile?.commissionRate == null) {
+    // Counts a rate outside the allowed range as missing, so the agent is asked for a new one
+    if (!isCommissionRateAllowed(user?.agentProfile?.commissionRate)) {
       missingFields.push("commissionRate");
     }
     if (!String(user?.agentProfile?.bio || "").trim())
@@ -128,6 +130,17 @@ export const register = async (req, res) => {
       });
     }
 
+    if (normalizedRole === "AGENT") {
+      if (!req.body.assignedRegion || !req.body.commissionRate) {
+        return res.status(400).json({
+          message: "assignedRegion and commissionRate are required for agents",
+        });
+      }
+      if (!isCommissionRateAllowed(req.body.commissionRate)) {
+        return res.status(400).json({ message: COMMISSION_RANGE_MESSAGE });
+      }
+    }
+
     if (normalizedRole === "FARMER") {
       // Check for required KYC documents
       if (
@@ -169,17 +182,11 @@ export const register = async (req, res) => {
 
     if (normalizedRole === "AGENT") {
       const { assignedRegion, commissionRate, bio } = req.body;
-      if (!assignedRegion || !commissionRate) {
-        await prisma.user.delete({ where: { id: user.id } }).catch(() => {});
-        return res.status(400).json({
-          message: "assignedRegion and commissionRate are required for agents",
-        });
-      }
       try {
         await prisma.fieldAgent.create({
           data: {
             assignedRegion,
-            commissionRate: parseFloat(commissionRate),
+            commissionRate: Number(commissionRate),
             bio,
             userId: user.id,
           },
@@ -949,11 +956,9 @@ export const completeRoleSetup = async (req, res) => {
 
       if (
         Number.isFinite(commissionRate) &&
-        (commissionRate < 0 || commissionRate > 100)
+        !isCommissionRateAllowed(commissionRaw)
       ) {
-        return res.status(400).json({
-          message: "Commission rate must be between 0 and 100",
-        });
+        return res.status(400).json({ message: COMMISSION_RANGE_MESSAGE });
       }
 
       if (missingFields.length > 0) {
