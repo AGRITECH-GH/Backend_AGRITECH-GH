@@ -434,6 +434,14 @@ export const schemas = {
   },
 
   /**
+   * POST /api/admin/agents/:agentId/payouts
+   */
+  recordPayout: {
+    amount:    { required: true, type: "number", min: 0.01 },
+    reference: { optional: true, type: "string", maxLength: 100 },
+  },
+
+  /**
    * PUT /api/admin/listings/:id/pause and /remove
    */
   moderateListing: {

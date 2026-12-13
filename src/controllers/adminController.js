@@ -150,16 +150,20 @@ export const updateUser = async (req, res) => {
   }
 };
 
+const ORDER_STATUSES = new Set(["PENDING", "CONFIRMED", "DISPATCHED", "DELIVERED", "CANCELLED"]);
+
 export const getAllOrders = async (req, res) => {
   try {
     const { status } = req.query;
     const { page, limit } = clampPaging(req.query.page, req.query.limit);
 
     const filters = {};
-    // Allow-list against OrderStatus enum; unknown values ignored instead of crashing Prisma (500)
-    const normalizedOrderStatus = String(status || "").trim().toUpperCase();
-    if (["PENDING", "CONFIRMED", "DISPATCHED", "DELIVERED", "CANCELLED"].includes(normalizedOrderStatus)) {
-      filters.status = normalizedOrderStatus;
+    if (status) {
+      const normalizedStatus = String(status).trim().toUpperCase();
+      if (!ORDER_STATUSES.has(normalizedStatus)) {
+        return res.status(400).json({ message: "Unknown order status" });
+      }
+      filters.status = normalizedStatus;
     }
 
     const skip = (parseInt(page) - 1) * parseInt(limit);
@@ -186,55 +190,11 @@ export const getAllOrders = async (req, res) => {
         total,
         page: parseInt(page),
         limit: parseInt(limit),
-        totalPages: Math.ceil(total / parseInt(limit)),
+        totalPages: Math.max(1, Math.ceil(total / limit)),
       },
     });
   } catch (error) {
     console.error("Get all orders error:", error);
-    return res.status(500).json({ message: "Internal server error" });
-  }
-};
-
-export const getDashboardStats = async (req, res) => {
-  try {
-    const [
-      totalUsers,
-      totalListings,
-      totalOrders,
-      totalBarterRequests,
-      recentOrders,
-      usersByRole,
-    ] = await Promise.all([
-      prisma.user.count(),
-      prisma.listing.count(),
-      prisma.order.count(),
-      prisma.barterRequest.count(),
-      prisma.order.findMany({
-        take: 5,
-        orderBy: { createdAt: "desc" },
-        include: {
-          buyer: { select: { id: true, fullName: true } },
-          items: { include: { listing: { select: { title: true } } } },
-        },
-      }),
-      prisma.user.groupBy({
-        by: ["role"],
-        _count: { role: true },
-      }),
-    ]);
-
-    return res.status(200).json({
-      stats: {
-        totalUsers,
-        totalListings,
-        totalOrders,
-        totalBarterRequests,
-      },
-      usersByRole,
-      recentOrders,
-    });
-  } catch (error) {
-    console.error("Get dashboard stats error:", error);
     return res.status(500).json({ message: "Internal server error" });
   }
 };

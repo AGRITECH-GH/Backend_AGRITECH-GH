@@ -1,3 +1,4 @@
+import { recordCommission } from "../services/agentCommission.js";
 import { returnStock } from "./listingStock.js";
 
 const ORDER_FLOW = ["PENDING", "CONFIRMED", "DISPATCHED", "DELIVERED"];
@@ -34,9 +35,9 @@ export const syncOrderStatus = async (tx, orderId) => {
 };
 
 /**
- * Moves order items to a status, returns the stock of cancelled ones and
- * updates the order to match (call inside a transaction). An item that changed
- * since it was read is skipped, so its stock can't be returned twice.
+ * Moves order items to a status, returns the stock of cancelled ones, records
+ * commission on delivered ones and updates the order to match (call inside a transaction). An item that changed
+ * since it was read is skipped, so nothing is counted twice.
  */
 export const moveOrderItems = async (tx, orderId, items, status) => {
   for (const item of items) {
@@ -44,9 +45,9 @@ export const moveOrderItems = async (tx, orderId, items, status) => {
       where: { id: item.id, status: item.status },
       data: { status, deliveredAt: status === "DELIVERED" ? new Date() : null },
     });
-    if (count === 1 && status === "CANCELLED") {
-      await returnStock(tx, item.listingId, item.quantityOrdered);
-    }
+    if (count === 0) continue;
+    if (status === "CANCELLED") await returnStock(tx, item.listingId, item.quantityOrdered);
+    if (status === "DELIVERED") await recordCommission(tx, item.id);
   }
   return syncOrderStatus(tx, orderId);
 };

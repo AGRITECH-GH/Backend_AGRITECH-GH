@@ -20,6 +20,7 @@ import {
   handleAgentRequest,
   getAgentRequests,
 } from "../controllers/agentController.js";
+import { getMyCommission } from "../controllers/commissionController.js";
 import { uploadKYCDocuments } from "../middleware/upload.js";
 import { authenticatedWriteLimiter } from "../middleware/rateLimiter.js";
 
@@ -35,6 +36,7 @@ router.post(
   registerFarmerAsAgent,
 );
 router.get("/my-farmers",        authenticate, authorize("AGENT"),  getMyFarmers);
+router.get("/commission",        authenticate, authorize("AGENT"),  getMyCommission);
 router.get("/requests",          authenticate, authorize("AGENT"),  getAgentRequests);
 router.get("/",                  authenticate,                       getAllAgents);
 router.get("/:id",               authenticate,                       getAgentById);

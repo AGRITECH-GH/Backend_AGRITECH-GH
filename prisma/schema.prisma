@@ -51,6 +51,8 @@ model User {
   listings          Listing[]
   listingModerations ListingModeration[] @relation("ListingModerations")
   inventorySnapshots InventorySnapshot[]
+  commissionsGenerated AgentCommission[]
+  payoutsRecorded      AgentPayout[]
   buyerOrders       Order[]    @relation("BuyerOrders")
   agentOrders       Order[]    @relation("AgentOrders")
   sentMessages      Message[]  @relation("SentMessages")
@@ -312,6 +314,7 @@ model OrderItem {
   // Relations
   order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
   listing Listing @relation(fields: [listingId], references: [id])
+  commission AgentCommission?
 }
 
 enum BarterStatus {
@@ -370,6 +373,43 @@ model FieldAgent {
 
   managedFarmers User[]         @relation("ManagedFarmers")
   agentRequests  AgentRequest[]
+  commissions    AgentCommission[]
+  payouts        AgentPayout[]
+}
+
+// What an agent earned on one delivered sale, at the rate they had then
+model AgentCommission {
+  id         String   @id @default(cuid())
+  saleAmount Decimal  @db.Decimal(12, 2)
+  rate       Decimal  @db.Decimal(5, 2)
+  amount     Decimal  @db.Decimal(12, 2)
+  earnedAt   DateTime @default(now())
+
+  agentId     String
+  farmerId    String
+  orderItemId String @unique
+
+  agent     FieldAgent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  farmer    User       @relation(fields: [farmerId], references: [id], onDelete: Cascade)
+  orderItem OrderItem  @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, farmerId])
+}
+
+// A payout an admin made outside the app and recorded here
+model AgentPayout {
+  id        String   @id @default(cuid())
+  amount    Decimal  @db.Decimal(12, 2)
+  reference String?  @db.VarChar(100)
+  paidAt    DateTime @default(now())
+
+  agentId      String
+  recordedById String
+
+  agent      FieldAgent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  recordedBy User       @relation(fields: [recordedById], references: [id])
+
+  @@index([agentId])
 }
 
 model AgentRequest {

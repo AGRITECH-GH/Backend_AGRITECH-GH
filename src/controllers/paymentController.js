@@ -1,5 +1,6 @@
 import prisma from "../config/prisma.js";
 import crypto from "crypto";
+import { clampPaging } from "../utils/pagination.js";
 import { fetchTransaction, startTransaction } from "../services/paystack.js";
 import { isAmountCorrect, settlePayment, toPesewas } from "../services/paymentSettlement.js";
 import { isPaymentOverdue } from "../services/unpaidOrders.js";
@@ -298,6 +299,49 @@ export const getPaymentStatus = async (req, res) => {
     return res.status(200).json({ payment: paymentData });
   } catch (error) {
     console.error("Get payment status error:", error);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+/**
+ * GET /api/payments/mine — payments on the signed-in seller's orders, newest
+ * first. `amount` is the seller's share: an order can hold other sellers' items.
+ */
+export const getMySalesPayments = async (req, res) => {
+  try {
+    const { page, limit } = clampPaging(req.query.page, req.query.limit);
+    const ownItems = { listing: { sellerId: req.user.id } };
+    const where = { order: { items: { some: ownItems } } };
+
+    const [payments, total] = await Promise.all([
+      prisma.payment.findMany({
+        where,
+        select: {
+          id: true,
+          orderId: true,
+          currency: true,
+          method: true,
+          status: true,
+          paidAt: true,
+          createdAt: true,
+          order: { select: { items: { where: ownItems, select: { totalPrice: true } } } },
+        },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      prisma.payment.count({ where }),
+    ]);
+
+    return res.status(200).json({
+      payments: payments.map(({ order, ...payment }) => ({
+        ...payment,
+        amount: order.items.reduce((sum, item) => sum + Number(item.totalPrice), 0).toFixed(2),
+      })),
+      pagination: { total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) },
+    });
+  } catch (error) {
+    console.error("Get sales payments error:", error);
     return res.status(500).json({ message: "Internal server error" });
   }
 };

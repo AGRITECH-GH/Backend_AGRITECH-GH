@@ -14,7 +14,6 @@ import {
   getAllUsers,
   updateUser,
   getAllOrders,
-  getDashboardStats,
   deleteUser,
   getPendingKYCSubmissions,
   getReviewedKYCSubmissions,
@@ -28,6 +27,8 @@ import {
   getAdminCategories,
   updateCategory,
 } from "../controllers/categoryController.js";
+import { getDashboardStats, getRevenueReport } from "../controllers/adminReportController.js";
+import { recordPayout } from "../controllers/commissionController.js";
 import {
   getAdminListings,
   pauseListing,
@@ -47,6 +48,7 @@ router.use(authenticate, authorize("ADMIN"));
 
 // Read-only — covered by globalLimiter applied at app level
 router.get("/stats",          getDashboardStats);
+router.get("/revenue",        getRevenueReport);
 router.get("/users",          getAllUsers);
 router.get("/orders",         getAllOrders);
 router.get("/categories",     getAdminCategories);
@@ -61,6 +63,9 @@ router.put("/categories/:id", authenticatedWriteLimiter, updateCategory);
 // Listing moderation — the reason is recorded and sent to the seller
 router.put("/listings/:id/pause",  authenticatedWriteLimiter, validate(schemas.moderateListing), pauseListing);
 router.put("/listings/:id/remove", authenticatedWriteLimiter, validate(schemas.moderateListing), removeListing);
+
+// Agent payouts — a record of money paid outside the app
+router.post("/agents/:agentId/payouts", authenticatedWriteLimiter, validate(schemas.recordPayout), recordPayout);
 
 // KYC Management
 router.get("/kyc/pending",                    getPendingKYCSubmissions);

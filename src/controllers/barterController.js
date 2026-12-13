@@ -1,8 +1,10 @@
 import prisma from '../config/prisma.js'
+import { clampPaging } from '../utils/pagination.js'
 import { IMAGES_MAIN_FIRST } from '../utils/listingQuery.js'
 import { discardUploads } from '../utils/uploads.js'
 
 const MAX_BARTER_IMAGES = 3
+const BARTER_STATUSES = new Set(['PENDING', 'ACCEPTED', 'REJECTED', 'CANCELLED'])
 
 const PERSON_FIELDS = { id: true, fullName: true, profilePhotoUrl: true }
 
@@ -118,12 +120,16 @@ export const getMyBarterRequests = async (req, res) => {
             ]
         }
 
-        // Allow-list against BarterStatus enum; unknown values ignored instead of crashing Prisma (500)
-        const normalizedStatus = String(status || '').trim().toUpperCase()
-        if (['PENDING', 'ACCEPTED', 'REJECTED', 'CANCELLED'].includes(normalizedStatus)) {
+        if (status) {
+            const normalizedStatus = String(status).trim().toUpperCase()
+            if (!BARTER_STATUSES.has(normalizedStatus)) {
+                return res.status(400).json({ message: 'Unknown barter status' })
+            }
             filters.status = normalizedStatus
         }
 
+        const { page, limit } = clampPaging(req.query.page, req.query.limit)
+        const total = await prisma.barterRequest.count({ where: filters })
         const barterRequests = await prisma.barterRequest.findMany({
             where: filters,
             include: {
@@ -132,10 +138,15 @@ export const getMyBarterRequests = async (req, res) => {
                 offeredListing: { select: LISTING_FIELDS },
                 images: { select: { id: true, imageUrl: true } }
             },
-            orderBy: { createdAt: 'desc' }
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            skip: (page - 1) * limit,
+            take: limit
         })
 
-        return res.status(200).json({ barterRequests })
+        return res.status(200).json({
+            barterRequests,
+            pagination: { total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) }
+        })
     } catch (error) {
         console.error('Get barter requests error:', error)
         return res.status(500).json({ message: 'Internal server error' })
