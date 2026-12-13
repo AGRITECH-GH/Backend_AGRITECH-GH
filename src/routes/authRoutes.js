@@ -54,7 +54,7 @@ const router = Router();
 // ---------------------------------------------------------------------------
 // Auth — login & registration (10 req / 15 min per IP)
 // ---------------------------------------------------------------------------
-router.post("/register", authLimiter, uploadKYCDocuments, validate(schemas.register, { allowExtra: true }), register);
+router.post("/register", authLimiter, uploadKYCDocuments, validate(schemas.register), register);
 router.post("/login",    authLimiter, validate(schemas.login), login);
 
 // ---------------------------------------------------------------------------
@@ -80,7 +80,7 @@ router.post("/reset-password",  sensitiveAuthLimiter, validate(schemas.resetPass
 // ---------------------------------------------------------------------------
 // Authenticated profile management
 // sensitiveAuthLimiter (5/15 min) on password/email-change to prevent abuse.
-// authenticatedWriteLimiter on other profile mutations (keyed userId+IP).
+// authenticatedWriteLimiter on other profile mutations (keyed user).
 // ---------------------------------------------------------------------------
 router.put("/change-password",        authenticate, sensitiveAuthLimiter, validate(schemas.changePassword), changePassword);
 router.delete("/delete-account",      authenticate, sensitiveAuthLimiter, deleteAccount);
@@ -117,6 +117,7 @@ router.post(
   authenticate,
   authenticatedWriteLimiter,
   uploadKYCDocuments,
+  validate(schemas.completeRoleSetup),
   completeRoleSetup
 );
 

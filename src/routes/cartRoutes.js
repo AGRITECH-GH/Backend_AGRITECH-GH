@@ -4,7 +4,7 @@
  *
  * Security:
  *  - authenticate + authorize("BUYER"): all routes require a verified BUYER JWT (A01)
- *  - authenticatedWriteLimiter: 60 write ops / 15 min per userId+IP on mutations
+ *  - authenticatedWriteLimiter: 60 write ops / 15 min per user on mutations
  *    (A04 — prevents cart-flooding and inventory enumeration via add/remove loops)
  *  - validate(schemas.addToCart): enforces listingId (string, max 100) and
  *    quantity (positive number, min 0.001) with mass-assignment protection (A03)

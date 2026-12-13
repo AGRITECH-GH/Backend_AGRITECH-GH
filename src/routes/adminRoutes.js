@@ -4,7 +4,7 @@
  *
  * Security:
  *  - authenticate + authorize("ADMIN"): applied to the entire router (A01/A07)
- *  - authenticatedWriteLimiter (60/15 min per userId+IP) on all mutating routes
+ *  - authenticatedWriteLimiter (60/15 min per user) on all mutating routes
  *    (A04 — admins are privileged users; limiting writes prevents runaway scripts
  *    or compromised admin sessions from bulk-deleting data)
  */
@@ -54,11 +54,11 @@ router.get("/orders",         getAllOrders);
 router.get("/categories",     getAdminCategories);
 router.get("/listings",       getAdminListings);
 
-// Write — additionally rate-limited per userId+IP
-router.put("/users/:id",      authenticatedWriteLimiter, updateUser);
+// Write — additionally rate-limited per user
+router.put("/users/:id",      authenticatedWriteLimiter, validate(schemas.adminUpdateUser), updateUser);
 router.delete("/users/:id",   authenticatedWriteLimiter, deleteUser);
-router.post("/categories",    authenticatedWriteLimiter, createCategory);
-router.put("/categories/:id", authenticatedWriteLimiter, updateCategory);
+router.post("/categories",    authenticatedWriteLimiter, validate(schemas.createCategory), createCategory);
+router.put("/categories/:id", authenticatedWriteLimiter, validate(schemas.updateCategory), updateCategory);
 
 // Listing moderation — the reason is recorded and sent to the seller
 router.put("/listings/:id/pause",  authenticatedWriteLimiter, validate(schemas.moderateListing), pauseListing);
@@ -72,12 +72,12 @@ router.get("/kyc/pending",                    getPendingKYCSubmissions);
 router.get("/kyc/reviewed",                   getReviewedKYCSubmissions);
 router.get("/kyc/:userId",                    getKYCStatus);
 router.put("/kyc/:userId/approve",            authenticatedWriteLimiter, approveKYC);
-router.put("/kyc/:userId/reject",             authenticatedWriteLimiter, rejectKYC);
+router.put("/kyc/:userId/reject",             authenticatedWriteLimiter, validate(schemas.rejectKyc), rejectKYC);
 router.post("/kyc/:userId/resend-email",      authenticatedWriteLimiter, resendKYCDecisionEmail);
 
 // Dispute mediation
 router.get("/disputes",       getDisputes);
 router.get("/disputes/:id",   getDisputeById);
-router.patch("/disputes/:id", authenticatedWriteLimiter, mediateDispute);
+router.patch("/disputes/:id", authenticatedWriteLimiter, validate(schemas.mediateDispute), mediateDispute);
 
 export default router;

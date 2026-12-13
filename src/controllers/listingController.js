@@ -17,6 +17,10 @@ import {
   buildListingOrder,
 } from "../utils/listingQuery.js";
 
+// CSV bulk upload limits (OWASP A04): bound the work one upload can cause and
+// match the column sizes in prisma/schema.prisma (title/location VarChar(200)).
+const CSV_MAX_ROWS = 500;
+const CSV_MAX_LENGTHS = { title: 200, location: 200, description: 5000, categoryid: 100 };
 const CSV_ALLOWED_MIME_TYPES = new Set([
   "text/csv",
   "application/csv",
@@ -448,6 +452,12 @@ export const bulkUploadListings = async (req, res) => {
       return res.status(400).json({ message: "CSV has no data rows" });
     }
 
+    if (rows.length > CSV_MAX_ROWS) {
+      return res.status(400).json({
+        message: `CSV can have at most ${CSV_MAX_ROWS} rows. Split it into smaller files.`,
+      });
+    }
+
     const results = [];
 
     for (let i = 0; i < rows.length; i += 1) {
@@ -481,6 +491,11 @@ export const bulkUploadListings = async (req, res) => {
         rowErrors.push("invalid minimumOrderQty");
       if (minimumOrderQty && quantity && minimumOrderQty > quantity) {
         rowErrors.push("minimumOrderQty cannot exceed quantity");
+      }
+      for (const [column, maxLength] of Object.entries(CSV_MAX_LENGTHS)) {
+        if (String(row[column] ?? "").trim().length > maxLength) {
+          rowErrors.push(`${column} must be at most ${maxLength} characters`);
+        }
       }
 
       if (rowErrors.length > 0) {

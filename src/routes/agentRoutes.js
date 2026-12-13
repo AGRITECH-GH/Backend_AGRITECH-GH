@@ -4,7 +4,7 @@
  *
  * Security:
  *  - authenticate + authorize: all routes require appropriate role JWT (A01)
- *  - authenticatedWriteLimiter (60/15 min per userId+IP) on all mutations (A04)
+ *  - authenticatedWriteLimiter (60/15 min per user) on all mutations (A04)
  *  - KYC file uploads validated by multer middleware (MIME type, size) (A03)
  */
 import { Router } from "express";
@@ -27,13 +27,14 @@ import { authenticatedWriteLimiter, publicReadLimiter } from "../middleware/rate
 
 const router = Router();
 
-router.post("/register",         authenticate, authorize("AGENT"),  authenticatedWriteLimiter, registerAsAgent);
+router.post("/register",         authenticate, authorize("AGENT"),  authenticatedWriteLimiter, validate(schemas.registerAsAgent), registerAsAgent);
 router.post(
   "/register-farmer",
   authenticate,
   authorize("AGENT"),
   authenticatedWriteLimiter,
   uploadKYCDocuments,
+  validate(schemas.registerFarmerAsAgent),
   registerFarmerAsAgent,
 );
 router.get("/my-farmers",        authenticate, authorize("AGENT"),  getMyFarmers);
@@ -62,6 +63,7 @@ router.put(
   authenticate,
   authorize("AGENT"),
   authenticatedWriteLimiter,
+  validate(schemas.handleAgentRequest),
   handleAgentRequest,
 );
 router.put(
@@ -69,6 +71,7 @@ router.put(
   authenticate,
   authorize("ADMIN"),
   authenticatedWriteLimiter,
+  validate(schemas.assignAgentToOrder),
   assignAgentToOrder,
 );
 
