@@ -29,6 +29,7 @@ import {
 } from "../controllers/categoryController.js";
 import { getDashboardStats, getRevenueReport } from "../controllers/adminReportController.js";
 import { recordPayout } from "../controllers/commissionController.js";
+import { getRefunds, markRefundSent } from "../controllers/refundController.js";
 import {
   getAdminListings,
   pauseListing,
@@ -53,6 +54,7 @@ router.get("/users",          getAllUsers);
 router.get("/orders",         getAllOrders);
 router.get("/categories",     getAdminCategories);
 router.get("/listings",       getAdminListings);
+router.get("/refunds",        getRefunds);
 
 // Write — additionally rate-limited per user
 router.put("/users/:id",      authenticatedWriteLimiter, validate(schemas.adminUpdateUser), updateUser);
@@ -63,6 +65,9 @@ router.put("/categories/:id", authenticatedWriteLimiter, validate(schemas.update
 // Listing moderation — the reason is recorded and sent to the seller
 router.put("/listings/:id/pause",  authenticatedWriteLimiter, validate(schemas.moderateListing), pauseListing);
 router.put("/listings/:id/remove", authenticatedWriteLimiter, validate(schemas.moderateListing), removeListing);
+
+// Refunds — a record of money returned in Paystack
+router.put("/refunds/:id/sent", authenticatedWriteLimiter, validate(schemas.markRefundSent), markRefundSent);
 
 // Agent payouts — a record of money paid outside the app
 router.post("/agents/:agentId/payouts", authenticatedWriteLimiter, validate(schemas.recordPayout), recordPayout);

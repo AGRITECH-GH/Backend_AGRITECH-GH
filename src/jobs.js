@@ -1,9 +1,15 @@
 import { recordInventorySnapshots } from "./services/inventorySnapshots.js";
+import { announceRefunds } from "./services/refunds.js";
 import { releaseUnpaidOrders } from "./services/unpaidOrders.js";
 
 const JOB_INTERVAL_MS = 60 * 60 * 1000;
 
-const JOBS = { releaseUnpaidOrders, recordInventorySnapshots };
+const JOBS = {
+  releaseUnpaidOrders,
+  recordInventorySnapshots,
+  // Retries refund emails that didn't get through
+  announceRefunds: () => announceRefunds(),
+};
 
 /** Runs every job once. Each is safe to repeat. Returns whether all of them succeeded. */
 export const runJobs = async () => {

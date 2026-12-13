@@ -1,5 +1,6 @@
 import prisma from "../config/prisma.js";
 import { syncOrderStatus } from "../utils/orderStatus.js";
+import { announceRefunds, recordRefundOwed } from "./refunds.js";
 
 const PESEWAS_PER_CEDI = 100;
 
@@ -11,10 +12,10 @@ export const isAmountCorrect = (payment, transaction) =>
 
 /**
  * Records a successful Paystack transaction and confirms the order's pending
- * items. Safe to call twice: the webhook and the buyer's return can both arrive.
+ * items. Items cancelled before the money arrived are owed back. Safe to call twice: the webhook and the buyer's return can both arrive.
  */
-export const settlePayment = async (payment, transaction) =>
-  prisma.$transaction(async (tx) => {
+export const settlePayment = async (payment, transaction) => {
+  await prisma.$transaction(async (tx) => {
     const { count } = await tx.payment.updateMany({
       where: { id: payment.id, status: { not: "SUCCESS" } },
       data: {
@@ -31,10 +32,8 @@ export const settlePayment = async (payment, transaction) =>
       where: { orderId: payment.orderId, status: "PENDING" },
       data: { status: "CONFIRMED" },
     });
-    const order = await syncOrderStatus(tx, payment.orderId);
-    if (order.status === "CANCELLED") {
-      console.error(
-        `Payment ${payment.id} arrived for cancelled order ${payment.orderId}: it needs a refund`,
-      );
-    }
+    await syncOrderStatus(tx, payment.orderId);
+    await recordRefundOwed(tx, payment.orderId);
   });
+  await announceRefunds(payment.orderId);
+};

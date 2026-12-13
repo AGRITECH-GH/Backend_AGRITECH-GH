@@ -139,6 +139,7 @@ describe("Admin figures", () => {
     await pay(paid, 70);
     const refundDue = await createOrder([{ seller: farmer, totalPrice: 30 }], { status: "CANCELLED" });
     await pay(refundDue, 30);
+    await prisma.refund.create({ data: { orderId: refundDue.id, amount: 30 } });
 
     const now = await get("/api/admin/stats", admin);
     expect(now.stats).toMatchObject({ totalListings: 3, activeListings: 2, totalOrders: 2, platformRevenue: 70 });

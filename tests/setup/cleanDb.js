@@ -3,6 +3,7 @@ import { prisma } from "./testSetup.js";
 // Delete all rows in reverse-dependency order so FK constraints don't block.
 export async function cleanDb() {
   await prisma.$transaction([
+    prisma.refund.deleteMany(),
     prisma.agentPayout.deleteMany(),
     prisma.agentCommission.deleteMany(),
     prisma.payment.deleteMany(),

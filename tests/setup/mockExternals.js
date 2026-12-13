@@ -13,11 +13,15 @@ vi.mock("multer-storage-cloudinary", () => ({
   },
 }));
 
+const resend = vi.hoisted(() => ({
+  send: vi.fn(async () => ({ data: { id: "email-id" }, error: null })),
+}));
+/** Every email the app sends goes through this mock. */
+export const sendMail = resend.send;
+
 vi.mock("resend", () => ({
   Resend: class {
-    emails = {
-      send: vi.fn().mockResolvedValue({ data: { id: "email-id" }, error: null }),
-    };
+    emails = { send: resend.send };
   },
 }));
 

@@ -584,6 +584,13 @@ export const schemas = {
   },
 
   /**
+   * PUT /api/admin/refunds/:id/sent — the reference Paystack gave the refund
+   */
+  markRefundSent: {
+    reference: { required: true, type: "string", minLength: 1, maxLength: 100 },
+  },
+
+  /**
    * PUT /api/admin/listings/:id/pause and /remove
    */
   moderateListing: {

@@ -13,17 +13,15 @@ const answerReportError = (res, error, report) => {
   return res.status(500).json({ message: "Internal server error" });
 };
 
-/** Successful online payments, leaving out cancelled orders, whose buyers are owed a refund. */
+/** Money kept from successful online payments: what came in, less what is owed back or returned. */
 const sumPayments = async (paidAt) => {
-  const { _sum } = await prisma.payment.aggregate({
-    where: {
-      status: "SUCCESS",
-      order: { status: { not: "CANCELLED" } },
-      ...(paidAt && { paidAt }),
-    },
-    _sum: { amount: true },
-  });
-  return Number(_sum.amount ?? 0);
+  const paid = { status: "SUCCESS", ...(paidAt && { paidAt }) };
+  const [payments, refunds] = await Promise.all([
+    prisma.payment.aggregate({ where: paid, _sum: { amount: true } }),
+    prisma.refund.aggregate({ where: { order: { payment: paid } }, _sum: { amount: true } }),
+  ]);
+  const kept = Number(payments._sum.amount ?? 0) - Number(refunds._sum.amount ?? 0);
+  return Number(kept.toFixed(2));
 };
 
 const countCreated = async (createdAt) => {
