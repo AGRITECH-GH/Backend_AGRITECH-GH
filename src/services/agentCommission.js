@@ -32,6 +32,32 @@ export const recordCommission = async (tx, orderItemId) => {
   });
 };
 
+/**
+ * Tells an agent's farmers that the commission changed (call inside the
+ * transaction that changes it, so no change goes unannounced).
+ */
+export const announceRateChange = async (tx, agentId, oldRate, newRate) => {
+  if (Number(oldRate) === Number(newRate)) return;
+
+  const { user, managedFarmers } = await tx.fieldAgent.findUnique({
+    where: { id: agentId },
+    select: {
+      user: { select: { fullName: true } },
+      managedFarmers: { select: { id: true } },
+    },
+  });
+
+  await tx.notification.createMany({
+    data: managedFarmers.map((farmer) => ({
+      userId: farmer.id,
+      type: "SYSTEM",
+      title: "Your agent changed their commission",
+      message: `${user.fullName} changed their commission from ${Number(oldRate)}% to ${Number(newRate)}%. The new rate applies to your sales delivered from now on.`,
+      referenceId: agentId,
+    })),
+  });
+};
+
 /** What an agent has earned, been paid and is still owed. */
 export const getCommissionBalance = async (agentId, client = prisma) => {
   const [earned, paid] = await Promise.all([

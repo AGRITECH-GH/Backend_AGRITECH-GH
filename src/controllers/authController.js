@@ -10,6 +10,7 @@ import {
 } from "../services/emailService.js";
 import passport from "../config/passport.js";
 import jwt from "jsonwebtoken";
+import { announceRateChange } from "../services/agentCommission.js";
 import { withSignedKycUrls } from "../utils/kycUrl.js";
 
 const isEmailVerificationDisabled =
@@ -968,29 +969,25 @@ export const completeRoleSetup = async (req, res) => {
         });
       }
 
-      await prisma.$transaction([
-        prisma.user.update({
+      await prisma.$transaction(async (tx) => {
+        await tx.user.update({
           where: { id: user.id },
-          data: {
-            phoneNumber,
-            region: assignedRegion,
-          },
-        }),
-        prisma.fieldAgent.upsert({
+          data: { phoneNumber, region: assignedRegion },
+        });
+        const agent = await tx.fieldAgent.upsert({
           where: { userId: user.id },
-          update: {
-            assignedRegion,
+          update: { assignedRegion, commissionRate, bio },
+          create: { userId: user.id, assignedRegion, commissionRate, bio },
+        });
+        if (user.agentProfile) {
+          await announceRateChange(
+            tx,
+            agent.id,
+            user.agentProfile.commissionRate,
             commissionRate,
-            bio,
-          },
-          create: {
-            userId: user.id,
-            assignedRegion,
-            commissionRate,
-            bio,
-          },
-        }),
-      ]);
+          );
+        }
+      });
     }
 
     if (role === "FARMER") {
