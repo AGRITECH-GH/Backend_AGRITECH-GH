@@ -4,7 +4,7 @@
  *
  * Security:
  *  - Public GET routes get publicReadLimiter applied at app.js mount point
- *  - authenticatedWriteLimiter (60/15 min per userId+IP) on all mutations (A04)
+ *  - authenticatedWriteLimiter (60/15 min per user) on all mutations (A04)
  *  - Controller validates listing fields inline (unit enum, price/qty positive,
  *    listing-type enum); multer enforces file size / MIME type for images (A03)
  */
@@ -23,6 +23,7 @@ import {
 } from "../controllers/listingController.js";
 import { requireVerified } from "../middleware/requireVerified.js";
 import { authenticatedWriteLimiter } from "../middleware/rateLimiter.js";
+import { validate, schemas } from "../middleware/validate.js";
 
 const router = Router();
 const CSV_ALLOWED_MIME_TYPES = new Set([
@@ -54,6 +55,7 @@ router.post(
   requireVerified,
   authorize("FARMER", "AGENT"),
   authenticatedWriteLimiter,
+  validate(schemas.createListing),
   createListing,
 );
 router.post(
@@ -65,9 +67,9 @@ router.post(
   csvUpload.single("file"),
   bulkUploadListings,
 );
-router.get("/", getAllListings);
+router.get("/", validate(schemas.listingQuery, { source: "query" }), getAllListings);
 router.get("/:id", getListingById);
-router.put("/:id", authenticate, authorize("FARMER", "AGENT"), authenticatedWriteLimiter, updateListing);
+router.put("/:id", authenticate, authorize("FARMER", "AGENT"), authenticatedWriteLimiter, validate(schemas.updateListing), updateListing);
 router.delete(
   "/:id",
   authenticate,

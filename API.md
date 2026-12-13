@@ -1467,6 +1467,30 @@ Public. Returns all active categories with their subcategories.
 }
 ```
 
+
+**Validation errors (`400`)** list every problem found. Fields a route does not
+declare are rejected, and values must have the declared type (an object or array
+sent where a string or number is expected is refused):
+
+```json
+{
+  "message": "Validation failed",
+  "errors": ["title must be a string", "Unexpected fields: sellerId"]
+}
+```
+
+**Rate limits (`429`)** — signed-in callers are counted per user, anonymous
+callers per IP. `retryAfter` is the number of seconds until the limit resets;
+the same value is in the `Retry-After` header, and `RateLimit-*` headers are
+sent on every response:
+
+```json
+{
+  "message": "Too many requests, please try again later",
+  "retryAfter": 412
+}
+```
+
 ---
 
 ## Test Accounts

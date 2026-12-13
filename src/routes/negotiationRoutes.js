@@ -4,7 +4,7 @@
  *
  * Security:
  *  - authenticate: all routes require a valid JWT (A01)
- *  - authenticatedWriteLimiter: 60 write ops / 15 min per userId+IP on mutations
+ *  - authenticatedWriteLimiter: 60 write ops / 15 min per user on mutations
  *    (A04 — prevents offer-spam and counter-offer loops)
  *  - validate(schemas.*): schema-based input validation & mass-assignment
  *    protection; enforces enum on status and length cap on note (A03)

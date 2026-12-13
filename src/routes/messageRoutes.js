@@ -4,7 +4,7 @@
  *
  * Security:
  *  - authenticate: all routes require a valid JWT (A01)
- *  - authenticatedWriteLimiter (60/15 min per userId+IP) on write routes (A04)
+ *  - authenticatedWriteLimiter (60/15 min per user) on write routes (A04)
  *  - validate(schemas.*): enforces field presence, types, and length caps (A03)
  *    · createConversation: otherUserId required (max 100), listingId optional
  *    · sendMessage: content required (1–2000 chars)
