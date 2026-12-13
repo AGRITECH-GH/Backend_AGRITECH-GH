@@ -9,6 +9,27 @@ const KYC_EMAIL_ACTIONS = {
   RESEND: "RESEND",
 };
 
+// What the admin KYC pages show for a farmer
+const KYC_RECORD_FIELDS = {
+  id: true,
+  fullName: true,
+  email: true,
+  phoneNumber: true,
+  region: true,
+  nationalIdImageUrl: true,
+  farmRegistrationImageUrl: true,
+  businessCertificateImageUrl: true,
+  kycStatus: true,
+  kycRejectReason: true,
+  kycSubmittedAt: true,
+  kycApprovedAt: true,
+  kycEmailLastSentAt: true,
+  kycEmailLastStatus: true,
+  kycEmailLastAction: true,
+  kycEmailLastError: true,
+  createdAt: true,
+};
+
 const updateKYCEmailAudit = async ({ userId, status, action, error = null }) =>
   prisma.user.update({
     where: { id: userId },
@@ -243,81 +264,6 @@ export const deleteUser = async (req, res) => {
   }
 };
 
-export const createCategory = async (req, res) => {
-  try {
-    const { name, description, iconUrl, parentId } = req.body;
-
-    if (!name) {
-      return res.status(400).json({ message: "Category name is required" });
-    }
-
-    const category = await prisma.category.create({
-      data: {
-        name,
-        description,
-        iconUrl,
-        parentId: parentId ?? null,
-      },
-    });
-
-    return res
-      .status(201)
-      .json({ message: "Category created successfully", category });
-  } catch (error) {
-    console.error("Create category error:", error);
-    return res.status(500).json({ message: "Internal server error" });
-  }
-};
-
-export const getCategories = async (req, res) => {
-  try {
-    const categories = await prisma.category.findMany({
-      where: { isActive: true, parentId: null },
-      include: {
-        children: {
-          where: { isActive: true },
-          select: { id: true, name: true, description: true, iconUrl: true },
-        },
-      },
-      orderBy: { name: "asc" },
-    });
-
-    return res.status(200).json({ categories });
-  } catch (error) {
-    console.error("Get categories error:", error);
-    return res.status(500).json({ message: "Internal server error" });
-  }
-};
-
-export const updateCategory = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { name, description, iconUrl, isActive } = req.body;
-
-    const category = await prisma.category.findUnique({ where: { id } });
-    if (!category) {
-      return res.status(404).json({ message: "Category not found" });
-    }
-
-    const updated = await prisma.category.update({
-      where: { id },
-      data: {
-        ...(name && { name }),
-        ...(description && { description }),
-        ...(iconUrl && { iconUrl }),
-        ...(isActive !== undefined && { isActive }),
-      },
-    });
-
-    return res
-      .status(200)
-      .json({ message: "Category updated successfully", category: updated });
-  } catch (error) {
-    console.error("Update category error:", error);
-    return res.status(500).json({ message: "Internal server error" });
-  }
-};
-
 // KYC Management Endpoints
 export const getPendingKYCSubmissions = async (req, res) => {
   try {
@@ -399,25 +345,7 @@ export const getReviewedKYCSubmissions = async (req, res) => {
     const [submissions, total] = await Promise.all([
       prisma.user.findMany({
         where: filters,
-        select: {
-          id: true,
-          fullName: true,
-          email: true,
-          phoneNumber: true,
-          region: true,
-          nationalIdImageUrl: true,
-          farmRegistrationImageUrl: true,
-          businessCertificateImageUrl: true,
-          kycStatus: true,
-          kycRejectReason: true,
-          kycSubmittedAt: true,
-          kycApprovedAt: true,
-          kycEmailLastSentAt: true,
-          kycEmailLastStatus: true,
-          kycEmailLastAction: true,
-          kycEmailLastError: true,
-          createdAt: true,
-        },
+        select: KYC_RECORD_FIELDS,
         orderBy: [{ kycApprovedAt: "desc" }, { kycSubmittedAt: "desc" }],
         skip,
         take: parseInt(limit),
@@ -462,18 +390,7 @@ export const approveKYC = async (req, res) => {
         kycApprovedAt: new Date(),
         kycRejectReason: null,
       },
-      select: {
-        id: true,
-        fullName: true,
-        email: true,
-        kycStatus: true,
-        kycApprovedAt: true,
-        kycRejectReason: true,
-        kycEmailLastSentAt: true,
-        kycEmailLastStatus: true,
-        kycEmailLastAction: true,
-        kycEmailLastError: true,
-      },
+      select: KYC_RECORD_FIELDS,
     });
 
     let emailNotificationSent = true;
@@ -500,7 +417,7 @@ export const approveKYC = async (req, res) => {
 
     return res.status(200).json({
       message: "KYC approved successfully",
-      user: { ...updated, ...emailAudit },
+      user: withSignedKycUrls({ ...updated, ...emailAudit }),
       emailNotificationSent,
     });
   } catch (error) {
@@ -532,17 +449,7 @@ export const rejectKYC = async (req, res) => {
         kycRejectReason: trimmedReason,
         kycApprovedAt: null,
       },
-      select: {
-        id: true,
-        fullName: true,
-        email: true,
-        kycStatus: true,
-        kycRejectReason: true,
-        kycEmailLastSentAt: true,
-        kycEmailLastStatus: true,
-        kycEmailLastAction: true,
-        kycEmailLastError: true,
-      },
+      select: KYC_RECORD_FIELDS,
     });
 
     let emailNotificationSent = true;
@@ -570,7 +477,7 @@ export const rejectKYC = async (req, res) => {
 
     return res.status(200).json({
       message: "KYC rejected successfully",
-      user: { ...updated, ...emailAudit },
+      user: withSignedKycUrls({ ...updated, ...emailAudit }),
       emailNotificationSent,
     });
   } catch (error) {
@@ -623,17 +530,7 @@ export const resendKYCDecisionEmail = async (req, res) => {
 
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      select: {
-        id: true,
-        fullName: true,
-        email: true,
-        kycStatus: true,
-        kycRejectReason: true,
-        kycEmailLastSentAt: true,
-        kycEmailLastStatus: true,
-        kycEmailLastAction: true,
-        kycEmailLastError: true,
-      },
+      select: KYC_RECORD_FIELDS,
     });
 
     if (!user) {
@@ -666,7 +563,7 @@ export const resendKYCDecisionEmail = async (req, res) => {
         message:
           emailError.message || "KYC decision email could not be delivered",
         emailNotificationSent: false,
-        user: { ...user, ...emailAudit },
+        user: withSignedKycUrls({ ...user, ...emailAudit }),
       });
     }
 
@@ -680,7 +577,7 @@ export const resendKYCDecisionEmail = async (req, res) => {
     return res.status(200).json({
       message: "KYC decision email resent successfully",
       emailNotificationSent: true,
-      user: { ...user, ...emailAudit },
+      user: withSignedKycUrls({ ...user, ...emailAudit }),
     });
   } catch (error) {
     console.error("Resend KYC decision email error:", error);

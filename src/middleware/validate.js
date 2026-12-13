@@ -297,6 +297,8 @@ export const schemas = {
     },
     deliveryAddress: { optional: true, type: "string", maxLength: 300 },
     notes:           { optional: true, type: "string", maxLength: 500 },
+    // Cart item ids to order; the controller checks them. Absent means the whole cart.
+    cartItemIds:     { optional: true },
   },
 
   /**
@@ -421,6 +423,20 @@ export const schemas = {
    */
   addToCart: {
     listingId: { required: true, type: "string", minLength: 1, maxLength: 100 },
-    quantity:  { required: true, type: "number", min: 0.001 },
+    quantity:  { required: true, type: "number", min: 0.01 },
+  },
+
+  /**
+   * PUT /api/cart/items/:listingId
+   */
+  setCartItemQuantity: {
+    quantity: { required: true, type: "number", min: 0.01 },
+  },
+
+  /**
+   * PUT /api/admin/listings/:id/pause and /remove
+   */
+  moderateListing: {
+    reason: { required: true, type: "string", minLength: 1, maxLength: 500 },
   },
 };

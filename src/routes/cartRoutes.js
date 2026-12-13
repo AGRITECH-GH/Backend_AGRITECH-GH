@@ -14,6 +14,7 @@ import { authenticate, authorize } from "../middleware/authenticate.js";
 import {
   getCart,
   addToCart,
+  setCartItemQuantity,
   removeFromCart,
   clearCart,
   validateCart,
@@ -32,6 +33,15 @@ router.post(
   authenticatedWriteLimiter,
   validate(schemas.addToCart),
   addToCart,
+);
+
+router.put(
+  "/items/:listingId",
+  authenticate,
+  authorize("BUYER"),
+  authenticatedWriteLimiter,
+  validate(schemas.setCartItemQuantity),
+  setCartItemQuantity,
 );
 
 router.delete(

@@ -16,9 +16,6 @@ import {
   getAllOrders,
   getDashboardStats,
   deleteUser,
-  createCategory,
-  getCategories,
-  updateCategory,
   getPendingKYCSubmissions,
   getReviewedKYCSubmissions,
   approveKYC,
@@ -27,11 +24,22 @@ import {
   resendKYCDecisionEmail,
 } from "../controllers/adminController.js";
 import {
+  createCategory,
+  getAdminCategories,
+  updateCategory,
+} from "../controllers/categoryController.js";
+import {
+  getAdminListings,
+  pauseListing,
+  removeListing,
+} from "../controllers/adminListingController.js";
+import {
   getDisputes,
   getDisputeById,
   mediateDispute,
 } from "../controllers/disputeController.js";
 import { authenticatedWriteLimiter } from "../middleware/rateLimiter.js";
+import { validate, schemas } from "../middleware/validate.js";
 
 const router = Router();
 
@@ -41,13 +49,18 @@ router.use(authenticate, authorize("ADMIN"));
 router.get("/stats",          getDashboardStats);
 router.get("/users",          getAllUsers);
 router.get("/orders",         getAllOrders);
-router.get("/categories",     getCategories);
+router.get("/categories",     getAdminCategories);
+router.get("/listings",       getAdminListings);
 
 // Write — additionally rate-limited per userId+IP
 router.put("/users/:id",      authenticatedWriteLimiter, updateUser);
 router.delete("/users/:id",   authenticatedWriteLimiter, deleteUser);
 router.post("/categories",    authenticatedWriteLimiter, createCategory);
 router.put("/categories/:id", authenticatedWriteLimiter, updateCategory);
+
+// Listing moderation — the reason is recorded and sent to the seller
+router.put("/listings/:id/pause",  authenticatedWriteLimiter, validate(schemas.moderateListing), pauseListing);
+router.put("/listings/:id/remove", authenticatedWriteLimiter, validate(schemas.moderateListing), removeListing);
 
 // KYC Management
 router.get("/kyc/pending",                    getPendingKYCSubmissions);

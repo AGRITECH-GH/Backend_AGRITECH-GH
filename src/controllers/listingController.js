@@ -1,7 +1,22 @@
 import prisma from "../config/prisma.js";
+import { clampPaging } from "../utils/pagination.js";
+import { discardUploads } from "../utils/uploads.js";
+import {
+  ALLOWED_LISTING_TYPES,
+  ALLOWED_UNITS,
+  InvalidListingError,
+  parseBoolean,
+  parseHarvestDate,
+  parsePositiveNumber,
+  readListingChanges,
+  resolveNewListingStatus,
+} from "../utils/listingFields.js";
+import {
+  IMAGES_MAIN_FIRST,
+  buildListingFilters,
+  buildListingOrder,
+} from "../utils/listingQuery.js";
 
-const ALLOWED_UNITS = ["KG", "BAG", "CRATE", "PIECE", "LITRE", "BUNDLE"];
-const ALLOWED_LISTING_TYPES = ["SELL", "BARTER", "BOTH"];
 const CSV_ALLOWED_MIME_TYPES = new Set([
   "text/csv",
   "application/csv",
@@ -9,40 +24,11 @@ const CSV_ALLOWED_MIME_TYPES = new Set([
   "text/plain",
 ]);
 
-const parseBoolean = (value) => {
-  if (typeof value === "boolean") return value;
-  if (typeof value === "string") {
-    const normalized = value.trim().toLowerCase();
-    return normalized === "true" || normalized === "1" || normalized === "yes";
-  }
-  if (typeof value === "number") return value === 1;
-  return false;
-};
-
-const parsePositiveNumber = (value) => {
-  if (value === undefined || value === null || value === "") return null;
-  const parsed = Number.parseFloat(value);
-  if (!Number.isFinite(parsed) || parsed <= 0) return null;
-  return parsed;
-};
-
-const parseHarvestDate = (value) => {
-  if (!value) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  return date;
-};
-
-const resolveListingStatus = ({ isDraft, status }) => {
-  if (parseBoolean(isDraft)) return "PAUSED";
-  if (typeof status === "string" && status.trim()) {
-    const normalized = status.trim().toUpperCase();
-    if (["ACTIVE", "PAUSED", "SOLD", "EXPIRED"].includes(normalized)) {
-      return normalized;
-    }
-  }
-  return "ACTIVE";
-};
+const OWNER_STATUS_FILTERS = new Set(["DRAFT", "ACTIVE", "PAUSED", "SOLD", "EXPIRED"]);
+const MAX_LISTING_IMAGES = 5;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_HISTORY_DAYS = 30;
+const MAX_HISTORY_DAYS = 365;
 
 const parseCsvRows = (csvContent = "") => {
   const lines = csvContent
@@ -112,8 +98,8 @@ export const createListing = async (req, res) => {
       status,
     } = req.body;
 
-    const resolvedStatus = resolveListingStatus({ isDraft, status });
-    const isDraftListing = resolvedStatus === "PAUSED";
+    const resolvedStatus = resolveNewListingStatus({ isDraft, status });
+    const isDraftListing = resolvedStatus === "DRAFT";
     const parsedPrice = parsePositiveNumber(pricePerUnit);
     const parsedQuantity = parsePositiveNumber(quantity);
     const parsedMinimumOrderQty = parsePositiveNumber(minimumOrderQty);
@@ -213,121 +199,52 @@ export const createListing = async (req, res) => {
   }
 };
 
+/** Owners see every listing of theirs an admin hasn't removed; everyone else sees what's for sale. */
+const buildVisibilityFilter = ({ status, ownerId }, userId, isOwnList) => {
+  if (!isOwnList) return { status: "ACTIVE", ...(ownerId && { sellerId: String(ownerId) }) };
+
+  const wanted = String(status || "").trim().toUpperCase();
+  return {
+    sellerId: userId,
+    status: OWNER_STATUS_FILTERS.has(wanted) ? wanted : { not: "REMOVED" },
+  };
+};
+
 export const getAllListings = async (req, res) => {
   try {
-    const {
-      category,
-      listingType,
-      location,
-      minPrice,
-      maxPrice,
-      search,
-      status,
-      ownerId,
-      mine,
-      page = 1,
-      limit = 20,
-    } = req.query;
+    const userId = req.user?.id;
+    const wantsOwn = parseBoolean(req.query.mine);
 
-    const filters = {};
-    const includeOwnListings = parseBoolean(mine) || !!ownerId;
-
-    if (!includeOwnListings) {
-      filters.status = "ACTIVE";
+    // Say 401 rather than send public results, so the client can refresh its token.
+    if (wantsOwn && !userId) {
+      return res.status(401).json({ message: "Log in to see your own listings" });
     }
 
-    if (ownerId) {
-      filters.sellerId = ownerId;
-    }
-
-    if (status && typeof status === "string") {
-      const normalizedStatus = status.trim().toUpperCase();
-      if (["ACTIVE", "PAUSED", "SOLD", "EXPIRED"].includes(normalizedStatus)) {
-        filters.status = normalizedStatus;
-      }
-    }
-
-    // Validate and apply category filter
-    if (category && category.trim()) {
-      filters.categoryId = category.trim();
-    }
-
-    if (listingType) {
-      const normalizedListingType = String(listingType).trim().toUpperCase();
-      if (ALLOWED_LISTING_TYPES.includes(normalizedListingType)) {
-        filters.listingType = normalizedListingType;
-      }
-    }
-
-    const andConditions = [];
-
-    if (location) {
-      andConditions.push({
-        OR: [
-          { location: { contains: location, mode: "insensitive" } },
-          { seller: { region: { equals: location, mode: "insensitive" } } },
-        ],
-      });
-    }
-
-    if (search) {
-      // Cap search term length — prevents ReDoS-style long-input CPU burn
-      const safeSearch = String(search).slice(0, 100);
-      andConditions.push({
-        OR: [
-          { title: { contains: safeSearch, mode: "insensitive" } },
-          { description: { contains: safeSearch, mode: "insensitive" } },
-          { seller: { fullName: { contains: safeSearch, mode: "insensitive" } } },
-        ],
-      });
-    }
-
-    if (andConditions.length > 0) {
-      filters.AND = andConditions;
-    }
-
-    // Validate and apply price filters
-    if (minPrice || maxPrice) {
-      filters.pricePerUnit = {};
-
-      const minPriceNum = minPrice ? parseFloat(minPrice) : null;
-      const maxPriceNum = maxPrice ? parseFloat(maxPrice) : null;
-
-      if (minPriceNum !== null && !isNaN(minPriceNum) && minPriceNum >= 0) {
-        filters.pricePerUnit.gte = minPriceNum;
-      }
-      if (maxPriceNum !== null && !isNaN(maxPriceNum) && maxPriceNum >= 0) {
-        filters.pricePerUnit.lte = maxPriceNum;
-      }
-    }
-
-    const pageNum = Math.max(1, parseInt(page) || 1);
-    const limitNum = Math.min(100, Math.max(1, parseInt(limit) || 20));
-    const skip = (pageNum - 1) * limitNum;
+    const isOwnList = wantsOwn || (Boolean(userId) && req.query.ownerId === userId);
+    const { page, limit } = clampPaging(req.query.page, req.query.limit);
+    const where = {
+      ...(await buildListingFilters(req.query)),
+      ...buildVisibilityFilter(req.query, userId, isOwnList),
+    };
 
     const [listings, total] = await Promise.all([
       prisma.listing.findMany({
-        where: filters,
+        where,
         include: {
           seller: { select: { id: true, fullName: true } },
           category: { select: { id: true, name: true } },
-          images: { take: 1 },
+          images: { orderBy: IMAGES_MAIN_FIRST, take: 1 },
         },
-        orderBy: { createdAt: "desc" },
-        skip,
-        take: limitNum,
+        orderBy: buildListingOrder(req.query.sort),
+        skip: (page - 1) * limit,
+        take: limit,
       }),
-      prisma.listing.count({ where: filters }),
+      prisma.listing.count({ where }),
     ]);
 
     return res.status(200).json({
       listings,
-      pagination: {
-        total,
-        page: pageNum,
-        limit: limitNum,
-        totalPages: Math.ceil(total / limitNum),
-      },
+      pagination: { total, page, limit, totalPages: Math.ceil(total / limit) },
     });
   } catch (error) {
     console.error("Get listings error:", error);
@@ -342,16 +259,24 @@ export const getListingById = async (req, res) => {
     const listing = await prisma.listing.findUnique({
       where: { id },
       include: {
-        seller: { select: { id: true, fullName: true, email: true } },
+        seller: { select: { id: true, fullName: true } },
         category: true,
-        images: true,
-        // reviews: {
-        //   include: { reviewer: { select: { id: true, fullName: true } } }
-        // }
+        images: { orderBy: IMAGES_MAIN_FIRST },
       },
     });
 
-    if (!listing) {
+    const isAdmin = req.user?.role === "ADMIN";
+    const isSeller = Boolean(req.user) && listing?.sellerId === req.user.id;
+    const isVisible =
+      listing?.status === "ACTIVE" ||
+      isAdmin ||
+      (isSeller && listing.status !== "REMOVED");
+
+    if (!listing || !isVisible) {
+      // An expired token may belong to the seller: 401 lets the client refresh and retry.
+      if (listing && req.hasInvalidToken) {
+        return res.status(401).json({ message: "Invalid or expired token" });
+      }
       return res.status(404).json({ message: "Listing not found" });
     }
 
@@ -362,86 +287,30 @@ export const getListingById = async (req, res) => {
   }
 };
 
+/** Why this user can't change the listing, or null when they can. */
+const describeOwnershipProblem = (listing, userId, action) => {
+  if (!listing || listing.status === "REMOVED") {
+    return { status: 404, message: "Listing not found" };
+  }
+  if (listing.sellerId !== userId) {
+    return { status: 403, message: `You can only ${action} your own listings` };
+  }
+  return null;
+};
+
 export const updateListing = async (req, res) => {
   try {
     const { id } = req.params;
-    const {
-      title,
-      description,
-      pricePerUnit,
-      quantity,
-      quantityAvailable,
-      unit,
-      location,
-      categoryId,
-      listingType,
-      status,
-      harvestDate,
-      minimumOrderQty,
-      negotiable,
-      isDraft,
-      publish,
-    } = req.body;
-
     const listing = await prisma.listing.findUnique({ where: { id } });
 
-    if (!listing) {
-      return res.status(404).json({ message: "Listing not found" });
+    const problem = describeOwnershipProblem(listing, req.user.id, "update");
+    if (problem) {
+      return res.status(problem.status).json({ message: problem.message });
     }
-
-    if (listing.sellerId !== req.user.id) {
-      return res
-        .status(403)
-        .json({ message: "You can only update your own listings" });
-    }
-
-    const parsedHarvestDate = parseHarvestDate(harvestDate);
-    const parsedMinimumOrderQty = parsePositiveNumber(minimumOrderQty);
-    const parsedQuantity = parsePositiveNumber(quantity);
-
-    if (minimumOrderQty !== undefined && !parsedMinimumOrderQty) {
-      return res
-        .status(400)
-        .json({ message: "Invalid minimum order quantity" });
-    }
-
-    if (
-      parsedMinimumOrderQty &&
-      parsedQuantity &&
-      parsedMinimumOrderQty > parsedQuantity
-    ) {
-      return res.status(400).json({
-        message: "Minimum order quantity cannot exceed available quantity",
-      });
-    }
-
-    const targetStatus = parseBoolean(publish)
-      ? "ACTIVE"
-      : resolveListingStatus({ isDraft, status: status || listing.status });
 
     const updated = await prisma.listing.update({
       where: { id },
-      data: {
-        ...(title && { title }),
-        ...(description && { description }),
-        ...(pricePerUnit && { pricePerUnit: parseFloat(pricePerUnit) }),
-        ...(quantity && { quantity: parseFloat(quantity) }),
-        ...(quantityAvailable && {
-          quantityAvailable: parseFloat(quantityAvailable),
-        }),
-        ...(unit && { unit }),
-        ...(location && { location }),
-        ...(listingType && { listingType }),
-        ...(categoryId && { categoryId }),
-        ...(minimumOrderQty !== undefined && {
-          minimumOrderQty: parsedMinimumOrderQty,
-        }),
-        ...(negotiable !== undefined && {
-          negotiable: parseBoolean(negotiable),
-        }),
-        ...(harvestDate !== undefined && { harvestDate: parsedHarvestDate }),
-        ...(targetStatus && { status: targetStatus }),
-      },
+      data: readListingChanges(req.body ?? {}, listing),
       include: {
         seller: { select: { id: true, fullName: true } },
         category: true,
@@ -452,6 +321,9 @@ export const updateListing = async (req, res) => {
       .status(200)
       .json({ message: "Listing updated successfully", listing: updated });
   } catch (error) {
+    if (error instanceof InvalidListingError) {
+      return res.status(400).json({ message: error.message });
+    }
     console.error("Update listing error:", error);
     return res.status(500).json({ message: "Internal server error" });
   }
@@ -460,17 +332,11 @@ export const updateListing = async (req, res) => {
 export const deleteListing = async (req, res) => {
   try {
     const { id } = req.params;
-
     const listing = await prisma.listing.findUnique({ where: { id } });
 
-    if (!listing) {
-      return res.status(404).json({ message: "Listing not found" });
-    }
-
-    if (listing.sellerId !== req.user.id) {
-      return res
-        .status(403)
-        .json({ message: "You can only delete your own listings" });
+    const problem = describeOwnershipProblem(listing, req.user.id, "delete");
+    if (problem) {
+      return res.status(problem.status).json({ message: problem.message });
     }
 
     await prisma.listing.delete({ where: { id } });
@@ -483,32 +349,45 @@ export const deleteListing = async (req, res) => {
 };
 
 export const uploadListingImages = async (req, res) => {
+  const files = req.files ?? [];
+  const refuse = async (status, message) => {
+    await discardUploads(files);
+    return res.status(status).json({ message });
+  };
+
   try {
     const { id } = req.params;
+    const listing = await prisma.listing.findUnique({
+      where: { id },
+      include: { images: { select: { isPrimary: true, sortOrder: true } } },
+    });
 
-    const listing = await prisma.listing.findUnique({ where: { id } });
+    const problem = describeOwnershipProblem(listing, req.user.id, "upload images to");
+    if (problem) return refuse(problem.status, problem.message);
 
-    if (!listing) {
-      return res.status(404).json({ message: "Listing not found" });
-    }
-
-    if (listing.sellerId !== req.user.id) {
-      return res
-        .status(403)
-        .json({ message: "You can only upload images to your own listings" });
-    }
-
-    if (!req.files || req.files.length === 0) {
+    if (files.length === 0) {
       return res.status(400).json({ message: "No images uploaded" });
     }
 
-    const images = await Promise.all(
-      req.files.map((file, index) =>
+    const existing = listing.images;
+    const placesLeft = Math.max(0, MAX_LISTING_IMAGES - existing.length);
+    if (files.length > placesLeft) {
+      return refuse(
+        400,
+        `A listing can have at most ${MAX_LISTING_IMAGES} photos. You can add ${placesLeft} more.`,
+      );
+    }
+
+    const hasPrimary = existing.some((image) => image.isPrimary);
+    const nextSortOrder = Math.max(-1, ...existing.map((image) => image.sortOrder)) + 1;
+
+    const images = await prisma.$transaction(
+      files.map((file, index) =>
         prisma.listingImage.create({
           data: {
             imageUrl: file.path,
-            isPrimary: index === 0,
-            sortOrder: index,
+            isPrimary: !hasPrimary && index === 0,
+            sortOrder: nextSortOrder + index,
             listingId: id,
           },
         }),
@@ -520,6 +399,28 @@ export const uploadListingImages = async (req, res) => {
       .json({ message: "Images uploaded successfully", images });
   } catch (error) {
     console.error("Upload listing images error:", error);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
+/** GET /api/listings/inventory-value?days=30 — what the caller's active stock was worth each day. */
+export const getInventoryValueHistory = async (req, res) => {
+  try {
+    const requestedDays = Number.parseInt(req.query.days, 10) || DEFAULT_HISTORY_DAYS;
+    const days = Math.min(MAX_HISTORY_DAYS, Math.max(1, requestedDays));
+
+    const snapshots = await prisma.inventorySnapshot.findMany({
+      where: {
+        sellerId: req.user.id,
+        date: { gte: new Date(Date.now() - days * DAY_MS) },
+      },
+      select: { date: true, value: true },
+      orderBy: { date: "asc" },
+    });
+
+    return res.status(200).json({ snapshots });
+  } catch (error) {
+    console.error("Get inventory value history error:", error);
     return res.status(500).json({ message: "Internal server error" });
   }
 };
@@ -601,7 +502,7 @@ export const bulkUploadListings = async (req, res) => {
             listingType,
             negotiable,
             ...(minimumOrderQty && { minimumOrderQty }),
-            status: isDraft ? "PAUSED" : "ACTIVE",
+            status: isDraft ? "DRAFT" : "ACTIVE",
             ...(harvestDate && { harvestDate }),
             sellerId: req.user.id,
           },

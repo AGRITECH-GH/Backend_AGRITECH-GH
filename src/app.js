@@ -17,6 +17,8 @@ import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import helmet from "helmet";
+import multer from "multer";
+import { UploadRejectedError } from "./utils/uploads.js";
 
 // Startup env guard — must run before anything else
 import { validateEnv } from "./config/env.js";
@@ -211,6 +213,10 @@ app.use((err, req, res, _next) => {
   // Multer file size exceeded
   if (err.code === "LIMIT_FILE_SIZE") {
     return res.status(413).json({ message: "File is too large" });
+  }
+  // Wrong file type, too many files, or an unexpected field
+  if (err instanceof UploadRejectedError || err instanceof multer.MulterError) {
+    return res.status(400).json({ message: err.message });
   }
   // JSON body too large
   if (err.type === "entity.too.large") {

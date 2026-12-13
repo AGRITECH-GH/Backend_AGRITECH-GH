@@ -49,6 +49,8 @@ model User {
   // Relations
   farms             Farm[]
   listings          Listing[]
+  listingModerations ListingModeration[] @relation("ListingModerations")
+  inventorySnapshots InventorySnapshot[]
   buyerOrders       Order[]    @relation("BuyerOrders")
   agentOrders       Order[]    @relation("AgentOrders")
   sentMessages      Message[]  @relation("SentMessages")
@@ -126,10 +128,12 @@ enum ListingType {
 }
 
 enum ListingStatus {
+  DRAFT // never published
   ACTIVE
   SOLD
   EXPIRED
-  PAUSED
+  PAUSED // published before, taken down for now
+  REMOVED // taken down by an admin; the seller can't bring it back
 }
 
 enum Unit {
@@ -176,6 +180,40 @@ model Listing {
   negotiationOffers NegotiationOffer[]
   cartItems         CartItem[]
   orderItems        OrderItem[]
+  moderations       ListingModeration[]
+}
+
+enum ModerationAction {
+  PAUSE
+  REMOVE
+}
+
+// Why an admin took a listing down, and who did it
+model ListingModeration {
+  id        String           @id @default(cuid())
+  action    ModerationAction
+  reason    String           @db.VarChar(500)
+  createdAt DateTime         @default(now())
+
+  listingId String
+  adminId   String
+
+  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  admin   User    @relation("ListingModerations", fields: [adminId], references: [id])
+
+  @@index([listingId])
+}
+
+// What a seller's active stock was worth on a given day
+model InventorySnapshot {
+  id       String   @id @default(cuid())
+  date     DateTime @db.Date
+  value    Decimal  @db.Decimal(14, 2)
+  sellerId String
+
+  seller User @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+
+  @@unique([sellerId, date])
 }
 
 model ListingImage {

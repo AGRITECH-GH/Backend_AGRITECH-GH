@@ -1,4 +1,15 @@
-export const ORDER_FLOW = ["PENDING", "CONFIRMED", "DISPATCHED", "DELIVERED"];
+import { returnStock } from "./listingStock.js";
+
+const ORDER_FLOW = ["PENDING", "CONFIRMED", "DISPATCHED", "DELIVERED"];
+
+/** Where an order item can go from each status. Orders only move forward. */
+export const ORDER_TRANSITIONS = {
+  PENDING: ["CONFIRMED", "CANCELLED"],
+  CONFIRMED: ["DISPATCHED", "CANCELLED"],
+  DISPATCHED: ["DELIVERED"],
+  DELIVERED: [],
+  CANCELLED: [],
+};
 
 // An order is only as far along as its least-advanced active item;
 // it is CANCELLED only when every item is cancelled.
@@ -20,4 +31,22 @@ export const syncOrderStatus = async (tx, orderId) => {
     where: { id: orderId },
     data: { status, deliveredAt: status === "DELIVERED" ? new Date() : null },
   });
+};
+
+/**
+ * Moves order items to a status, returns the stock of cancelled ones and
+ * updates the order to match (call inside a transaction). An item that changed
+ * since it was read is skipped, so its stock can't be returned twice.
+ */
+export const moveOrderItems = async (tx, orderId, items, status) => {
+  for (const item of items) {
+    const { count } = await tx.orderItem.updateMany({
+      where: { id: item.id, status: item.status },
+      data: { status, deliveredAt: status === "DELIVERED" ? new Date() : null },
+    });
+    if (count === 1 && status === "CANCELLED") {
+      await returnStock(tx, item.listingId, item.quantityOrdered);
+    }
+  }
+  return syncOrderStatus(tx, orderId);
 };

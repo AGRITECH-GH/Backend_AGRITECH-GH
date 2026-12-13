@@ -1,5 +1,6 @@
 import prisma from "../config/prisma.js";
 import { pushEvent } from "../config/pusher.js";
+import { clampPaging } from "../utils/pagination.js";
 import { createMessageNotification } from "./notificationController.js";
 import { sendNewMessageEmail } from "../services/emailService.js";
 
@@ -126,19 +127,59 @@ export const getOrCreateConversation = async (req, res) => {
   }
 };
 
+const MESSAGE_DETAILS = {
+  sender: { select: { id: true, fullName: true, profilePhotoUrl: true } },
+  attachments: true,
+};
+
+const NEWEST_FIRST = [{ sentAt: "desc" }, { id: "desc" }];
+
+/** A page counted from the start of the conversation, oldest message first. */
+const findMessagesByPage = (conversationId, page, limit) =>
+  prisma.message.findMany({
+    where: { conversationId },
+    orderBy: [{ sentAt: "asc" }, { id: "asc" }],
+    skip: (page - 1) * limit,
+    take: limit,
+    include: MESSAGE_DETAILS,
+  });
+
+/** The filter for messages older than `before`, or null when that isn't a message or a time. */
+const buildBeforeFilter = async (conversationId, before) => {
+  if (before === "now") return { conversationId };
+
+  const message = await prisma.message.findFirst({
+    where: { id: before, conversationId },
+    select: { id: true, sentAt: true },
+  });
+  if (message) {
+    return {
+      conversationId,
+      OR: [
+        { sentAt: { lt: message.sentAt } },
+        { sentAt: message.sentAt, id: { lt: message.id } },
+      ],
+    };
+  }
+
+  const time = new Date(before);
+  return Number.isNaN(time.getTime()) ? null : { conversationId, sentAt: { lt: time } };
+};
+
 /**
  * GET /api/conversations/:conversationId/messages
  * Paginated message history for a conversation.
- * Query: page (default 1), limit (default 30)
+ * Query: limit (default 30), and one of
+ *   before - "now" for the newest messages, or a message id or time for the
+ *            ones just before it; the reply's `hasEarlier` says if there are more
+ *   page   - (default 1) counted from the start of the conversation
+ * Messages are always returned oldest to newest.
  */
 export const getMessages = async (req, res) => {
   const userId = req.user.id;
   const { conversationId } = req.params;
-  const page = Math.max(1, parseInt(req.query.page ?? "1", 10));
-  const limit = Math.min(
-    100,
-    Math.max(1, parseInt(req.query.limit ?? "30", 10)),
-  );
+  const { page, limit } = clampPaging(req.query.page, req.query.limit, 30);
+  const before = String(req.query.before || "").trim();
 
   try {
     const conversation = await prisma.conversation.findUnique({
@@ -153,21 +194,30 @@ export const getMessages = async (req, res) => {
       return res.status(403).json({ message: "Access denied" });
     }
 
-    const [messages, total] = await prisma.$transaction([
-      prisma.message.findMany({
-        where: { conversationId },
-        orderBy: { sentAt: "asc" },
-        skip: (page - 1) * limit,
-        take: limit,
-        include: {
-          sender: {
-            select: { id: true, fullName: true, profilePhotoUrl: true },
-          },
-          attachments: true,
-        },
-      }),
-      prisma.message.count({ where: { conversationId } }),
-    ]);
+    const beforeFilter = before ? await buildBeforeFilter(conversationId, before) : null;
+    if (before && !beforeFilter) {
+      return res
+        .status(400)
+        .json({ message: 'before must be "now", a message id or a time' });
+    }
+
+    const total = await prisma.message.count({ where: { conversationId } });
+    let messages;
+    let hasEarlier;
+    if (beforeFilter) {
+      // One extra message tells whether there are earlier ones
+      const found = await prisma.message.findMany({
+        where: beforeFilter,
+        orderBy: NEWEST_FIRST,
+        take: limit + 1,
+        include: MESSAGE_DETAILS,
+      });
+      hasEarlier = found.length > limit;
+      messages = found.slice(0, limit).reverse();
+    } else {
+      messages = await findMessagesByPage(conversationId, page, limit);
+      hasEarlier = page > 1;
+    }
 
     // Mark unread messages sent to current user as read
     await prisma.message.updateMany({
@@ -175,7 +225,7 @@ export const getMessages = async (req, res) => {
       data: { isRead: true },
     });
 
-    res.json({ messages, total, page, limit });
+    res.json({ messages, total, limit, hasEarlier, ...(!beforeFilter && { page }) });
   } catch (err) {
     console.error("getMessages error:", err);
     res.status(500).json({ message: "Failed to fetch messages" });

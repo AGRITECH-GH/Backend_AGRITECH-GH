@@ -9,8 +9,9 @@
  *    listing-type enum); multer enforces file size / MIME type for images (A03)
  */
 import { Router } from "express";
-import { authenticate, authorize } from "../middleware/authenticate.js";
+import { authenticate, authenticateOptionally, authorize } from "../middleware/authenticate.js";
 import { uploadListingImages as uploadMiddleware } from "../middleware/upload.js";
+import { UploadRejectedError } from "../utils/uploads.js";
 import multer from "multer";
 import {
   createListing,
@@ -20,6 +21,7 @@ import {
   deleteListing,
   uploadListingImages,
   bulkUploadListings,
+  getInventoryValueHistory,
 } from "../controllers/listingController.js";
 import { requireVerified } from "../middleware/requireVerified.js";
 import { authenticatedWriteLimiter } from "../middleware/rateLimiter.js";
@@ -41,7 +43,7 @@ const csvUpload = multer({
     const isCsvMime = CSV_ALLOWED_MIME_TYPES.has(file?.mimetype);
 
     if (!isCsvName || !isCsvMime) {
-      return cb(new Error("Only CSV files are allowed"));
+      return cb(new UploadRejectedError("Only CSV files are allowed"));
     }
 
     return cb(null, true);
@@ -65,8 +67,15 @@ router.post(
   csvUpload.single("file"),
   bulkUploadListings,
 );
-router.get("/", getAllListings);
-router.get("/:id", getListingById);
+router.get("/", authenticateOptionally, getAllListings);
+// Before "/:id", which would otherwise match it
+router.get(
+  "/inventory-value",
+  authenticate,
+  authorize("FARMER", "AGENT"),
+  getInventoryValueHistory,
+);
+router.get("/:id", authenticateOptionally, getListingById);
 router.put("/:id", authenticate, authorize("FARMER", "AGENT"), authenticatedWriteLimiter, updateListing);
 router.delete(
   "/:id",

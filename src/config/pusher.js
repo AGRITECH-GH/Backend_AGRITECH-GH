@@ -2,13 +2,18 @@ import Pusher from "pusher";
 
 let pusherInstance = null;
 
+const REQUIRED_VARIABLES = ["PUSHER_APP_ID", "PUSHER_KEY", "PUSHER_SECRET", "PUSHER_CLUSTER"];
+
+export const isPusherConfigured = () =>
+  REQUIRED_VARIABLES.every((name) => Boolean(process.env[name]));
+
 export const getPusher = () => {
   if (!pusherInstance) {
-    const { PUSHER_APP_ID, PUSHER_KEY, PUSHER_SECRET, PUSHER_CLUSTER } =
-      process.env;
-    if (!PUSHER_APP_ID || !PUSHER_KEY || !PUSHER_SECRET || !PUSHER_CLUSTER) {
+    if (!isPusherConfigured()) {
       throw new Error("Pusher environment variables are not configured");
     }
+    const { PUSHER_APP_ID, PUSHER_KEY, PUSHER_SECRET, PUSHER_CLUSTER } =
+      process.env;
     pusherInstance = new Pusher({
       appId: PUSHER_APP_ID,
       key: PUSHER_KEY,

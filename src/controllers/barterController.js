@@ -1,4 +1,40 @@
 import prisma from '../config/prisma.js'
+import { IMAGES_MAIN_FIRST } from '../utils/listingQuery.js'
+import { discardUploads } from '../utils/uploads.js'
+
+const MAX_BARTER_IMAGES = 3
+
+const PERSON_FIELDS = { id: true, fullName: true, profilePhotoUrl: true }
+
+const LISTING_FIELDS = {
+    id: true,
+    title: true,
+    unit: true,
+    quantityAvailable: true,
+    location: true,
+    images: {
+        select: { id: true, imageUrl: true, isPrimary: true, sortOrder: true },
+        orderBy: IMAGES_MAIN_FIRST,
+        take: 1
+    }
+}
+
+/** Why the user can't offer this listing, or null when they can. */
+const describeOfferedListingProblem = (listing, quantity, userId) => {
+    if (!listing || listing.status === 'REMOVED') {
+        return { status: 404, message: 'Offered listing not found' }
+    }
+    if (listing.sellerId !== userId) {
+        return { status: 403, message: 'You can only offer your own listings' }
+    }
+    if (listing.status !== 'ACTIVE') {
+        return { status: 400, message: 'The listing you offer must be active' }
+    }
+    if (quantity !== null && quantity > Number(listing.quantityAvailable)) {
+        return { status: 400, message: `You only have ${listing.quantityAvailable} ${listing.unit} of this listing` }
+    }
+    return null
+}
 
 export const createBarterRequest = async (req, res) => {
     try {
@@ -10,6 +46,12 @@ export const createBarterRequest = async (req, res) => {
 
         if (!offeredListingId && !offeredDescription) {
             return res.status(400).json({ message: 'Either offeredListingId or offeredDescription is required' })
+        }
+
+        const isQuantityGiven = ![undefined, null, ''].includes(offeredQuantity)
+        const quantity = isQuantityGiven ? Number(offeredQuantity) : null
+        if (isQuantityGiven && !(Number.isFinite(quantity) && quantity > 0)) {
+            return res.status(400).json({ message: 'offeredQuantity must be greater than 0' })
         }
 
         const targetListing = await prisma.listing.findUnique({ where: { id: targetListingId } })
@@ -28,12 +70,18 @@ export const createBarterRequest = async (req, res) => {
 
         if (offeredListingId) {
             const offeredListing = await prisma.listing.findUnique({ where: { id: offeredListingId } })
-            if (!offeredListing) {
-                return res.status(404).json({ message: 'Offered listing not found' })
+            const problem = describeOfferedListingProblem(offeredListing, quantity, req.user.id)
+            if (problem) {
+                return res.status(problem.status).json({ message: problem.message })
             }
-            if (offeredListing.sellerId !== req.user.id) {
-                return res.status(403).json({ message: 'You can only offer your own listings' })
-            }
+        }
+
+        const openRequest = await prisma.barterRequest.findFirst({
+            where: { targetListingId, requesterId: req.user.id, status: 'PENDING' },
+            select: { id: true }
+        })
+        if (openRequest) {
+            return res.status(409).json({ message: 'You already have an open offer for this listing' })
         }
 
         const barterRequest = await prisma.barterRequest.create({
@@ -41,7 +89,7 @@ export const createBarterRequest = async (req, res) => {
                 targetListingId,
                 offeredListingId: offeredListingId ?? null,
                 offeredDescription,
-                offeredQuantity: offeredQuantity ? parseFloat(offeredQuantity) : null,
+                offeredQuantity: quantity,
                 message,
                 requesterId: req.user.id
             },
@@ -79,9 +127,10 @@ export const getMyBarterRequests = async (req, res) => {
         const barterRequests = await prisma.barterRequest.findMany({
             where: filters,
             include: {
-                requester: { select: { id: true, fullName: true } },
-                targetListing: { select: { id: true, title: true, seller: { select: { id: true, fullName: true } } } },
-                offeredListing: { select: { id: true, title: true } }
+                requester: { select: PERSON_FIELDS },
+                targetListing: { select: { ...LISTING_FIELDS, seller: { select: PERSON_FIELDS } } },
+                offeredListing: { select: LISTING_FIELDS },
+                images: { select: { id: true, imageUrl: true } }
             },
             orderBy: { createdAt: 'desc' }
         })
@@ -150,31 +199,44 @@ export const updateBarterStatus = async (req, res) => {
     }
 }
 
+/** Stops an upload before its photos are stored, unless the caller made this request. */
+export const requireBarterRequester = async (req, res, next) => {
+    const barterRequest = await prisma.barterRequest.findUnique({
+        where: { id: req.params.id },
+        select: { requesterId: true }
+    })
+
+    if (!barterRequest) {
+        return res.status(404).json({ message: 'Barter request not found' })
+    }
+
+    if (barterRequest.requesterId !== req.user.id) {
+        return res.status(403).json({ message: 'You can only upload images to your own barter requests' })
+    }
+
+    return next()
+}
+
 export const uploadBarterImages = async (req, res) => {
+    const files = req.files ?? []
+
     try {
         const { id } = req.params
 
-        const barterRequest = await prisma.barterRequest.findUnique({ where: { id } })
-
-        if (!barterRequest) {
-            return res.status(404).json({ message: 'Barter request not found' })
-        }
-
-        if (barterRequest.requesterId !== req.user.id) {
-            return res.status(403).json({ message: 'You can only upload images to your own barter requests' })
-        }
-
-        if (!req.files || req.files.length === 0) {
+        if (files.length === 0) {
             return res.status(400).json({ message: 'No images uploaded' })
         }
 
-        const images = await Promise.all(
-            req.files.map((file) =>
+        const existingCount = await prisma.barterImage.count({ where: { barterRequestId: id } })
+        if (existingCount + files.length > MAX_BARTER_IMAGES) {
+            await discardUploads(files)
+            return res.status(400).json({ message: `A barter request can have at most ${MAX_BARTER_IMAGES} photos` })
+        }
+
+        const images = await prisma.$transaction(
+            files.map((file) =>
                 prisma.barterImage.create({
-                    data: {
-                        imageUrl: file.path,
-                        barterRequestId: id
-                    }
+                    data: { imageUrl: file.path, barterRequestId: id }
                 })
             )
         )
